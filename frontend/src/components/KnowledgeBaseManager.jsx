@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader2,
+  RefreshCw,
   Code,
   Sparkles,
   ExternalLink,
@@ -69,6 +70,7 @@ export default function KnowledgeBaseManager({
   // GitHub Import State
   const [isGithubModalOpen, setIsGithubModalOpen] = useState(false);
   const [githubRepoUrl, setGithubRepoUrl] = useState("");
+  const [isSyncingGithub, setIsSyncingGithub] = useState(false);
   const [isImportingGithub, setIsImportingGithub] = useState(false);
 
   // Master Resume State
@@ -303,14 +305,14 @@ export default function KnowledgeBaseManager({
         },
         body: JSON.stringify({ isFeatured: updatedStatus }),
       });
-      if (res.ok) {
-        setProjects((prev) =>
-          prev.map((p) => (p._id === proj._id ? { ...p, isFeatured: updatedStatus } : p))
-        );
-        showBanner("success", updatedStatus ? `"${proj.title}" active in AI tailoring.` : `"${proj.title}" disabled from AI tailoring.`);
-      }
-    } catch {
-      showBanner("error", "Failed to update project status.");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "Failed to update project status.");
+      setProjects((prev) =>
+        prev.map((p) => (p._id === proj._id ? { ...p, isFeatured: updatedStatus } : p))
+      );
+      showBanner("success", updatedStatus ? `"${proj.title}" active in AI tailoring.` : `"${proj.title}" disabled from AI tailoring.`);
+    } catch (err) {
+      showBanner("error", err.message || "Failed to update project status.");
     }
   };
 
@@ -351,6 +353,42 @@ export default function KnowledgeBaseManager({
       showBanner("error", err.message || "Failed to import from GitHub.");
     } finally {
       setIsImportingGithub(false);
+    }
+  };
+
+  // Re-fetch every GitHub-linked project's README so MongoDB matches the current repos
+  const handleSyncGithub = async () => {
+    if (!isOwner) {
+      triggerRestrictedAlert(
+        "Sync Projects from GitHub",
+        "Refreshing project READMEs in MongoDB from GitHub is reserved for the portfolio owner."
+      );
+      return;
+    }
+
+    setIsSyncingGithub(true);
+    try {
+      const res = await fetch(`${API}/knowledge/projects/github-sync`, {
+        method: "POST",
+        headers: { "x-owner-key": ownerToken },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "GitHub sync failed");
+
+      const failed = (data.results || []).filter((r) => r.status === "failed");
+      showBanner(
+        failed.length > 0 ? "error" : "success",
+        failed.length > 0
+          ? `${data.message} ${failed.map((r) => `${r.title}: ${r.reason}`).join("; ")}`
+          : data.message
+      );
+      fetchProjects();
+      // The sync may have fixed renamed repo links in the master resume
+      if (data.resumeLinksFixed && data.resumeLinksFixed.length > 0) fetchMasterResume();
+    } catch (err) {
+      showBanner("error", err.message || "Failed to sync from GitHub.");
+    } finally {
+      setIsSyncingGithub(false);
     }
   };
 
@@ -529,7 +567,7 @@ export default function KnowledgeBaseManager({
                   setIsGithubModalOpen(true);
                 }}
                 className="btn-secondary"
-                style={{ display: "flex", alignItems: "center", gap: "7px", fontSize: "0.82rem" }}
+                style={{ display: "flex", alignItems: "center", gap: "7px", fontSize: "0.82rem", whiteSpace: "nowrap" }}
               >
                 <GithubIcon size={15} />
                 <span>Import from GitHub</span>
@@ -537,9 +575,21 @@ export default function KnowledgeBaseManager({
               </button>
               <button
                 type="button"
+                onClick={handleSyncGithub}
+                disabled={isSyncingGithub}
+                className="btn-secondary"
+                title="Re-fetch the README of every project linked to a GitHub repo"
+                style={{ display: "flex", alignItems: "center", gap: "7px", fontSize: "0.82rem", whiteSpace: "nowrap" }}
+              >
+                {isSyncingGithub ? <Loader2 className="spin" size={15} /> : <RefreshCw size={15} />}
+                <span>{isSyncingGithub ? "Syncing..." : "Sync All from GitHub"}</span>
+                {!isOwner && <span className="btn-restricted-tag">🔒 Owner</span>}
+              </button>
+              <button
+                type="button"
                 onClick={openNewProjectModal}
                 className="btn-primary"
-                style={{ display: "flex", alignItems: "center", gap: "7px", fontSize: "0.82rem" }}
+                style={{ display: "flex", alignItems: "center", gap: "7px", fontSize: "0.82rem", whiteSpace: "nowrap" }}
               >
                 <Plus size={16} />
                 <span>Add New Project</span>
@@ -897,6 +947,17 @@ export default function KnowledgeBaseManager({
                     className="form-input"
                   />
                 </div>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Live Demo URL (optional)</label>
+                <input
+                  type="url"
+                  placeholder="https://your-project.vercel.app"
+                  value={projectForm.liveUrl}
+                  onChange={(e) => setProjectForm({ ...projectForm, liveUrl: e.target.value })}
+                  className="form-input"
+                />
               </div>
 
               <div className="form-group">

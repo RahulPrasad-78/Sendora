@@ -1,150 +1,42 @@
 const { GoogleGenerativeAI } = require("@google/generative-ai");
-const mongoose = require("mongoose");
-const ProjectReadme = require("../models/ProjectReadme");
-const MasterResume = require("../models/MasterResume");
 
 // Single source of truth for the Gemini model. Override with GEMINI_MODEL in .env
 // when Google retires or supersedes this one.
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.6-flash";
 
-// --- UTILS FOR OUTREACH GENERATION ---
-const extractTargetRole = (jobRequirement) => {
-  if (!jobRequirement) return "Software Engineering Role";
-  const lines = jobRequirement.split("\n").map((l) => l.trim()).filter(Boolean);
-  for (const line of lines) {
-    if (line.length < 40 && /(developer|engineer|manager|lead|architect|designer|analyst|programmer)/i.test(line)) {
-      return line.replace(/^(job\s+title|role|position):?\s*/i, "").substring(0, 40);
+// Tried in order when the primary model is overloaded (503), out of quota (429) or retired (404).
+// Free-tier quotas are per model, so another model usually still answers. Comma-separated; "none" disables.
+const GEMINI_FALLBACK_MODELS = (process.env.GEMINI_FALLBACK_MODELS || "gemini-3.5-flash-lite,gemini-3.1-flash-lite")
+  .split(",")
+  .map((m) => m.trim())
+  .filter((m) => m && m.toLowerCase() !== "none" && m !== GEMINI_MODEL);
+
+// Errors worth retrying on another model: overload, quota/rate limits, retired models, server errors
+// and timeouts. Bad requests and invalid API keys fail the same way on every model.
+const isRetryableAiError = (error) =>
+  /\b(404|429|500|503|504)\b|overloaded|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|quota|no longer available|timed? ?out|aborted|fetch failed|ECONNRESET/i.test(
+    String(error && error.message),
+  );
+
+/**
+ * Calls generateContent on GEMINI_MODEL, then on each fallback model if the call fails with a
+ * retryable error. modelParams are getGenerativeModel() params without `model`.
+ */
+const generateWithFallback = async (modelParams, request, { timeoutMs = 60000 } = {}) => {
+  const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+  const models = [GEMINI_MODEL, ...GEMINI_FALLBACK_MODELS];
+  let lastError;
+  for (const [index, model] of models.entries()) {
+    try {
+      return await genAI.getGenerativeModel({ ...modelParams, model }, { timeout: timeoutMs }).generateContent(request);
+    } catch (error) {
+      lastError = error;
+      const next = models[index + 1];
+      if (!next || !isRetryableAiError(error)) break;
+      console.warn(`Gemini model ${model} failed (${String(error.message).slice(0, 160)}); trying ${next}`);
     }
   }
-  return "Software Engineer Role";
-};
-
-const buildFallbackEmail = ({ jobRequirement, recruiterName }) => {
-  const userName = process.env.USER_NAME || "Rahul Prasad";
-  const userRole = "Software Engineer"; // Default fallback since DB isn't used here
-  const userSkills = "my core technical skills"; // Default fallback
-  const targetRole = extractTargetRole(jobRequirement);
-
-  const subject = `Application for ${targetRole} - ${userName}`;
-
-  const body = [
-    `Hi ${recruiterName || "Hiring Manager"},`,
-    "",
-    `I am writing to express my enthusiastic interest in the ${targetRole} position.`,
-    "",
-    `With my strong expertise as a ${userRole} specializing in ${userSkills}, I am confident in my capability to contribute effectively to your engineering goals and deliver impactful results.`,
-    "",
-    `I would welcome the opportunity to discuss how my skill set aligns with your team's needs.`,
-  ].join("\n");
-
-  return { subject, body };
-};
-
-const parseGeneratedEmail = (responseText, context) => {
-  const trimmedText = (responseText || "").trim();
-  if (!trimmedText) return buildFallbackEmail(context);
-
-  const fencedMatch = trimmedText.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-  const rawJson = fencedMatch ? fencedMatch[1].trim() : trimmedText;
-
-  const firstBrace = rawJson.indexOf("{");
-  const lastBrace = rawJson.lastIndexOf("}");
-  const jsonText =
-    firstBrace !== -1 && lastBrace !== -1
-      ? rawJson.substring(firstBrace, lastBrace + 1)
-      : rawJson;
-
-  try {
-    const parsed = JSON.parse(jsonText);
-    if (!parsed.subject || !parsed.body) {
-      return buildFallbackEmail(context);
-    }
-    return parsed;
-  } catch (error) {
-    return buildFallbackEmail(context);
-  }
-};
-
-const generateEmail = async ({ jobRequirement, recruiterName }) => {
-  const userName = process.env.USER_NAME || "Rahul Prasad";
-  
-  if (!process.env.GEMINI_API_KEY) {
-    return buildFallbackEmail({ jobRequirement, recruiterName });
-  }
-
-  // Fetch comprehensive background from MongoDB to make the email ultra-relevant
-  let backgroundContext = "Experienced full stack software engineer.";
-  let projectsContext = "";
-
-  try {
-    if (mongoose.connection && mongoose.connection.readyState === 1) {
-      // 1. Get Master Resume for core skills and experience
-      const dbResume = await MasterResume.findOne({ isDefault: true });
-      if (dbResume && dbResume.latexContent) {
-        backgroundContext = `Here is my Master Resume (in LaTeX format) showing my complete work history and skills:\n${dbResume.latexContent.substring(0, 2000)}`;
-      }
-
-      // 2. Get Featured Projects
-      const dbProjects = await ProjectReadme.find({ isFeatured: { $ne: false } });
-      if (dbProjects && dbProjects.length > 0) {
-        projectsContext = "Here is a list of my key projects:\n" + dbProjects.map(p => `Project: ${p.title}\nDetails: ${p.content ? p.content.substring(0, 500) : "No details"}`).join("\n\n");
-      }
-    }
-  } catch (err) {
-    console.warn("Could not fetch comprehensive DB data for email, falling back to basic context:", err.message);
-  }
-
-  try {
-    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    const model = genAI.getGenerativeModel({
-      model: GEMINI_MODEL,
-      generationConfig: {
-        temperature: 0.7,
-        maxOutputTokens: 2048,
-      },
-    });
-
-    const prompt = [
-      "You are an AI assistant writing a personalized, compelling job outreach email.",
-      `Sender Name: ${userName}`,
-      `Recipient Name: ${recruiterName || "Hiring Manager"}`,
-      `Job Requirements / Job Description:`,
-      `"""${jobRequirement || "Software Engineer Position"}"""`,
-      "",
-      "--- SENDER's BACKGROUND & DATA ---",
-      "Use the following up-to-date data about the sender to perfectly match the job description.",
-      "Extract the most relevant skills and 1-2 projects that fit the job requirement.",
-      "",
-      backgroundContext,
-      "",
-      projectsContext,
-      "--- END OF SENDER'S DATA ---",
-      "",
-      "Write a professional, targeted, and concise cold outreach email tailored specifically to match the job requirement.",
-      "Highlight specific projects or skills from the data provided above that match the job description.",
-      "Tone: Professional, direct, and human. Avoid fluff, aggressive sales pitches, or emojis.",
-      "Do NOT include sign-offs (e.g., 'Best regards', sender name) or signature links (LinkedIn, GitHub) in the email body, as the formal signature is appended automatically upon dispatch.",
-      'Return ONLY valid JSON with exactly two keys: "subject" and "body". Example: {"subject": "...", "body": "..."}'
-    ].join("\n");
-
-    const result = await model.generateContent(prompt);
-    const responseText = result.response.text();
-    return parseGeneratedEmail(responseText, { jobRequirement, recruiterName });
-  } catch (error) {
-    console.warn("Gemini API call warning, utilizing intelligent fallback response:", error.message);
-    const fallback = buildFallbackEmail({ jobRequirement, recruiterName });
-    const isQuota = /429|quota|RESOURCE_EXHAUSTED/i.test(error.message);
-    const isBusy = /503/i.test(error.message);
-    if (isQuota) {
-      fallback.isQuotaExceeded = true;
-      fallback.aiErrorMessage = "Google Gemini API daily quota or rate limit exceeded (429). Used default outreach template fallback.";
-    } else if (isBusy) {
-      fallback.aiErrorMessage = "Google Gemini API is temporarily busy (503). Used default outreach template fallback.";
-    } else {
-      fallback.aiErrorMessage = `Gemini API notice: ${error.message}`;
-    }
-    return fallback;
-  }
+  throw lastError;
 };
 
 // --- CATEGORIZATION ENGINE & SMART REPLIES ---
@@ -317,16 +209,6 @@ const categorizeEmailContent = async ({ emailText, subject = "", senderName = ""
   }
 
   try {
-    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    const model = genAI.getGenerativeModel({
-      model: GEMINI_MODEL,
-      generationConfig: {
-        responseMimeType: "application/json",
-        temperature: 0.2,
-        maxOutputTokens: 2048,
-      },
-    });
-
     const prompt = `
 You are an expert AI Email Analyst and Triage Officer.
 Analyze the following email received by ${userName}.
@@ -378,7 +260,17 @@ Return ONLY valid JSON matching this schema:
 }
 `;
 
-    const result = await model.generateContent(prompt);
+    const result = await generateWithFallback(
+      {
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.2,
+          // Thinking models spend part of this budget before writing the answer
+          maxOutputTokens: 4096,
+        },
+      },
+      prompt,
+    );
     const responseText = result.response.text();
     return parseCategorizationResponse(responseText, { emailText, subject, senderName });
   } catch (error) {
@@ -395,15 +287,6 @@ const generateCustomReply = async ({ emailText, subject, senderName, replyIntent
   }
 
   try {
-    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    const model = genAI.getGenerativeModel({
-      model: GEMINI_MODEL,
-      generationConfig: {
-        temperature: 0.6,
-        maxOutputTokens: 1024,
-      },
-    });
-
     const prompt = `
 You are an AI Email Assistant drafting an email response on behalf of ${userName}.
 Context Email:
@@ -418,7 +301,7 @@ Custom Instructions: ${customInstructions || "Draft a warm, concise, professiona
 Write ONLY the email body response. Do NOT include placeholder tags like [Your Name] — use ${userName}.
 `;
 
-    const result = await model.generateContent(prompt);
+    const result = await generateWithFallback({ generationConfig: { temperature: 0.6, maxOutputTokens: 4096 } }, prompt);
     return result.response.text().trim();
   } catch (error) {
     return `Hi ${senderName || "there"},\n\nThank you for your email. I will review and get back to you soon.\n\nBest regards,\n${userName}`;
@@ -427,7 +310,7 @@ Write ONLY the email body response. Do NOT include placeholder tags like [Your N
 
 module.exports = {
   GEMINI_MODEL,
-  generateEmail,
+  generateWithFallback,
   categorizeEmailContent,
   generateCustomReply,
 };

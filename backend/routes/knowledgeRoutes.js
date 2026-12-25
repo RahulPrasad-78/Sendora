@@ -6,6 +6,7 @@ const {
   updateProject,
   deleteProject,
   importFromGitHub,
+  syncProjectsFromGitHub,
   getMasterResume,
   saveMasterResume,
   resetMasterResumeToDisk,
@@ -19,6 +20,7 @@ router.post("/projects", requireOwner, createProject);
 router.put("/projects/:id", requireOwner, updateProject);
 router.delete("/projects/:id", requireOwner, deleteProject);
 router.post("/projects/github-import", requireOwner, importFromGitHub);
+router.post("/projects/github-sync", requireOwner, syncProjectsFromGitHub);
 
 // Master LaTeX Resume routes
 router.get("/master-resume", getMasterResume);

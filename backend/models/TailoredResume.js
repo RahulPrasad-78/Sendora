@@ -22,9 +22,18 @@ const TailoredResumeSchema = new mongoose.Schema(
       default: "",
       trim: true,
     },
+    // Uploaded PDFs have no LaTeX source
     latexContent: {
       type: String,
-      required: true,
+      required: function () {
+        return this.source !== "upload";
+      },
+      default: "",
+    },
+    source: {
+      type: String,
+      enum: ["generated", "upload"],
+      default: "generated",
     },
     pdfBase64: {
       type: String,

@@ -16,21 +16,21 @@ const DEFAULT_MASTER_LATEX = `\\documentclass[]{kyvernitis-resume}
  \\begin{section}{Projects}
 \\begin{subsection}{ShopNow - Full Stack E-Commerce Web Application}{Node.js · Express · MongoDB · JWT · Razorpay · Redux · Cloudinary}{June 2026 }{\\href{https://github.com/RahulPrasad-78/ShopNow}{GitHub} \\;|\\; \\href{https://shopnow-mmrd.onrender.com}{Demo}}
     \\item Built 15+ RESTful endpoints for product management, order processing, and admin analytics.
-    \\item Implemented JWT authentication and role-based authorization for admin and user roles.
+    \\item Implemented JWT authentication, email OTP verification, and role-based authorization for admin and user roles.
     \\item Designed 3 MongoDB schemas for Users, Products, and Orders with Cloudinary for image storage.
     \\item Integrated \\textbf{\\fontsize{10.8}{12}\\selectfont Razorpay} payment gateway with HMAC-SHA256 verification, Redux Toolkit for cart, and Nodemailer for order confirmation emails.
 \\end{subsection}
 
 
 \\begin{subsection}{Horizon – Learning Management System}
-{C\\# · ASP.NET Core MVC · .NET 8 · Microservices · YARP · JWT · Serilog}{March 2026}{
-    \\href{https://github.com/RahulPrasad-78/Horizon-LMS-}{Project}
+{C\\# · ASP.NET Core MVC · .NET 10 · Microservices · YARP · JWT · PostgreSQL}{March 2026}{
+    \\href{https://github.com/RahulPrasad-78/Horizon}{Project}
 }
     \\item Engineered a full-stack LMS using \\textbf{\\fontsize{10.8}{12}\\selectfont ASP.NET Core MVC} and a 5-service Microservices architecture.
     \\item Designed a YARP API Gateway securing communication across 5 microservices with JWT authentication.
     \\item Established \\textbf{\\fontsize{10.8}{12}\\selectfont role-based access control} supporting 3 user roles and protected application routes.
     \\item Integrated centralized logging and monitoring using Serilog across 5 microservices, improving debugging and error tracing.
-    \\item Added 4+ core features including course enrollment, XP tracking, bookmarks, and real-time chat.
+    \\item Added 4+ core features including course enrollment, progress tracking, bookmarks, and student-teacher chat.
 \\end{subsection}
 
 \\end{section}
@@ -97,74 +97,87 @@ const DEFAULT_PROJECT_SEEDS = [
   {
     title: "ShopNow",
     slug: "shopnow",
-    tagline: "Full Stack E-Commerce Web Application (MERN + Razorpay)",
-    techStack: ["Node.js", "Express", "MongoDB", "JWT", "Razorpay", "Redux", "Cloudinary"],
+    tagline: "Full-stack MERN e-commerce platform with Razorpay payments and an admin dashboard",
+    techStack: ["React", "Node.js", "Express", "MongoDB", "JWT", "Razorpay", "Redux", "Cloudinary", "Nodemailer"],
     repoUrl: "https://github.com/RahulPrasad-78/ShopNow",
     liveUrl: "https://shopnow-mmrd.onrender.com",
     isFeatured: true,
     source: "default_seed",
-    content: `# ShopNow - E-Commerce Platform
+    content: `# ShopNow - Full-Stack E-Commerce Platform
 
-A production-ready full-stack e-commerce web application featuring secure role-based access control, Razorpay payment processing, product catalog management, and automated order fulfillment emails.
+A complete online store built with the MERN stack (MongoDB, Express, React, Node.js). Customers browse products, verify their email with a one-time code, fill a cart and pay with Razorpay. Admins get a dashboard to manage products, orders and users.
 
-## Key Features & Architecture
-- **Authentication**: JWT authentication with httpOnly cookie storage and bcrypt password hashing.
-- **Payment Gateway**: End-to-end Razorpay integration with HMAC-SHA256 signature verification.
-- **State Management**: Redux Toolkit for cart state, product caching, and user session management.
-- **Notifications**: Automated transaction and order confirmation emails using Nodemailer.
-- **Media**: Cloudinary asset management for multi-image product uploads.
+## Features
+- **Shopping**: product catalogue with search, categories and pagination; cart saved in localStorage; Razorpay checkout with an order-confirmation email.
+- **Accounts**: registration with email OTP verification (6-digit code, 10-minute expiry, resend cooldown), JWT login, role-based access (user / admin).
+- **Admin panel**: dashboard with total orders, products, users and revenue; product CRUD with Cloudinary image upload; order status updates.
+
+## Security and reliability
+- Passwords hashed with bcrypt; OTPs stored only as hashes.
+- Prices always recomputed on the server, so a tampered cart can't change what is charged.
+- Razorpay signatures verified with HMAC-SHA256 (constant-time comparison); atomic stock updates and idempotent payment confirmation.
+- Helmet headers, CORS allow-list, request validation, NoSQL-injection scrubbing and rate limiting.
 
 ## Tech Stack
-- Frontend: React 18, Redux Toolkit, Tailwind CSS, Lucide Icons
-- Backend: Node.js, Express.js, MongoDB Atlas, Mongoose
-- Integrations: Razorpay, Cloudinary, Nodemailer
+- Frontend: React 19, React Router 7, Redux Toolkit, Context API
+- Backend: Node.js, Express 5, Mongoose 9, MongoDB Atlas
+- Integrations: Razorpay, Cloudinary, Nodemailer (Gmail SMTP)
+- Deployment: Vercel (React build + Express serverless function)
 `,
   },
   {
-    title: "Horizon LMS",
-    slug: "horizon-lms",
-    tagline: "Distributed Learning Management System (.NET 8 Microservices)",
-    techStack: ["ASP.NET Core", "C#", ".NET 8", "Microservices", "YARP", "JWT", "Serilog", "SQL Server"],
-    repoUrl: "https://github.com/RahulPrasad-78/Horizon-LMS-",
+    title: "Horizon",
+    slug: "horizon",
+    tagline: "Microservices e-learning platform (.NET 10, YARP API Gateway, PostgreSQL)",
+    techStack: ["C#", ".NET 10", "ASP.NET Core MVC", "Microservices", "YARP", "JWT", "PostgreSQL", "Serilog"],
+    repoUrl: "https://github.com/RahulPrasad-78/Horizon",
     liveUrl: "",
     isFeatured: true,
     source: "default_seed",
-    content: `# Horizon – Learning Management System
+    content: `# Horizon – Microservices Learning Platform (.NET 10)
 
-Enterprise-grade distributed learning management system built on ASP.NET Core MVC with a 5-service Microservices architecture, YARP Reverse Proxy API Gateway, and centralized logging.
+E-learning and student management platform built to practise how requests travel through an API gateway to independent microservices. One ASP.NET Core MVC website talks to a YARP API gateway, which routes each request to one of five backend services. Every data-owning service has its own PostgreSQL database (Neon or local) and logs with Serilog.
 
-## Core Microservices Architecture
-- **API Gateway**: Reverse proxy using Microsoft YARP routing traffic securely across downstream services with JWT validation.
-- **Auth Service**: Identity management, role-based access control (Admin, Instructor, Student), and claims-based auth.
-- **Course & Catalog Service**: Manages curriculums, multimedia lectures, bookmarks, and enrollment states.
-- **Gamification Service**: Real-time XP tracking, leaderboard ranks, and student achievement badges.
-- **Chat & Discussion Service**: Real-time student-instructor communication.
+## Services
+- **YARP API Gateway**: routing, JWT validation on teacher and chat routes, rate limiting (100 requests / 10 s returns 429).
+- **Identity Service**: registration, login, JWT issuing, admin approval of teachers, admin seeding.
+- **Teacher Service**: teacher dashboard and course workflow (calls the Course service).
+- **Course Service**: courses, videos, comments and enrolments.
+- **Student Service**: profile, dashboard, bookmarks, progress, recommendations and enrolling.
+- **Chat Service**: student and teacher chat sessions and messages.
+
+## Security
+- Users authenticate with a 60-minute JWT issued by the Identity service; gateway and services share the same issuer/audience config.
+- Service-to-service calls (profile creation, enrolment sync) use a shared secret in an X-Service-Key header.
 
 ## Tech Stack
-- Framework: ASP.NET Core MVC (.NET 8), Entity Framework Core
-- Architecture: Microservices, YARP API Gateway, Repository Pattern
-- Database: Microsoft SQL Server, Azure SQL
-- Observability: Serilog centralized logging
+- C#, .NET 10, ASP.NET Core MVC and Web API, Entity Framework Core migrations
+- YARP reverse proxy, JWT, rate limiting
+- PostgreSQL (Neon), one database per service
+- Serilog logging, Swagger
 `,
   },
   {
     title: "Sendora",
     slug: "sendora",
-    tagline: "AI-Powered Recruiter Cold Email & Dynamic LaTeX ATS Resume Generator",
-    techStack: ["React", "Vite", "Node.js", "Express", "MongoDB Atlas", "Gemini AI", "XeLaTeX", "Nodemailer"],
+    tagline: "AI job outreach emails and tailored LaTeX resumes (React, Node.js, MongoDB, Gemini)",
+    techStack: ["React", "Vite", "Node.js", "Express", "MongoDB", "Gemini", "XeLaTeX", "Nodemailer"],
     repoUrl: "https://github.com/RahulPrasad-78/Sendora",
     liveUrl: "",
     isFeatured: true,
     source: "default_seed",
-    content: `# Sendora - AI Recruiter Outreach & ATS Resume Engine
+    content: `# Sendora - AI Email Outreach & Resume Suite
 
-Sendora automates personalized job outreach and ATS-optimized LaTeX resume tailoring using Google Gemini 2.5 Flash and local XeLaTeX compilation.
+Full-stack app (React 19 + Vite, Node.js + Express 5, MongoDB) that writes job outreach emails with Google Gemini, builds job-tailored resumes as XeLaTeX PDFs and sends both through Gmail SMTP.
 
-## Key Capabilities
-- **Recruiter Cold Email Generator**: Context-aware outreach email generation matched to job descriptions.
-- **ATS Resume Generator**: Dynamically injects matching projects and relevant skills into a clean XeLaTeX template.
-- **MongoDB Knowledge Base**: Cloud-stored Project READMEs and master LaTeX templates editable in real time.
-- **Nodemailer Dispatch**: Direct cold email dispatch with PDF attachments and delivery verification.
+## Modules
+- **Cold email outreach**: drafts an email from a job description and the candidate's resume and project data, adapted to the recipient's role (HR, team lead, engineer), then sends it via Nodemailer with the resume attached.
+- **AI resume builder**: picks the most relevant projects and skills for a job description, generates LaTeX, compiles it to PDF with XeLaTeX and stores it in MongoDB.
+- **Knowledge base studio**: in-app editor for project READMEs and the master LaTeX resume, with import and sync from GitHub.
+- **Email triage API**: classifies inbound recruiter emails into 7 categories, extracts deadlines and drafts replies.
+
+## Security
+- Owner-only actions protected by signed, expiring HMAC tokens; rate limiting on AI and passcode endpoints.
 `,
   },
 ];

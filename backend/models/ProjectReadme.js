@@ -41,7 +41,7 @@ const projectReadmeSchema = new mongoose.Schema(
     },
     source: {
       type: String,
-      enum: ["manual", "github_import", "disk_seeded"],
+      enum: ["manual", "github_import", "disk_seeded", "default_seed"],
       default: "manual",
     },
   },

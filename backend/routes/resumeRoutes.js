@@ -7,6 +7,7 @@ const {
   deleteResume,
   getResumeStatus,
   updateAndRecompileResume,
+  uploadResumePdf,
 } = require("../controllers/resumeController");
 const { requireOwner } = require("../middleware/authMiddleware");
 const { aiLimiter } = require("../middleware/rateLimiters");
@@ -14,6 +15,7 @@ const { aiLimiter } = require("../middleware/rateLimiters");
 const router = express.Router();
 
 router.post("/generate", aiLimiter, generateResume);
+router.post("/upload", requireOwner, uploadResumePdf);
 router.post("/recompile", requireOwner, updateAndRecompileResume);
 router.put("/:id", requireOwner, updateAndRecompileResume);
 router.get("/status", getResumeStatus);

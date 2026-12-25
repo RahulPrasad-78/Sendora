@@ -30,23 +30,13 @@ async function autoSeedProjects() {
         const rawName = file.replace(/-?readme\.md$/i, "").replace(/\.md$/i, "");
         const title = rawName.charAt(0).toUpperCase() + rawName.slice(1);
 
-        const techStack = [];
-        const techKeywords = [
-          "React", "Node.js", "Express", "MongoDB", "PostgreSQL", "TailwindCSS",
-          "TypeScript", "JavaScript", "Python", "Redux", "Docker", "AWS", "Next.js",
-          "GraphQL", "Gemini", "OpenAI", "Socket.io", "Redis", "Vite"
-        ];
-        for (const kw of techKeywords) {
-          if (new RegExp(`\\b${kw}\\b`, "i").test(rawContent)) {
-            techStack.push(kw);
-          }
-        }
+        const techStack = detectTechStack(rawContent);
 
         const payload = {
           title,
           slug: title.toLowerCase().replace(/[^a-z0-9]/g, "-"),
           tagline: `Full-stack project: ${title}`,
-          techStack: techStack.slice(0, 8),
+          techStack,
           content: rawContent,
           repoUrl: `https://github.com/RahulPrasad-78/${title}`,
           isFeatured: true,
@@ -167,7 +157,7 @@ const updateProject = async (req, res) => {
     if (isFeatured !== undefined) updateData.isFeatured = Boolean(isFeatured);
 
     try {
-      const updated = await ProjectReadme.findByIdAndUpdate(id, updateData, { new: true });
+      const updated = await ProjectReadme.findByIdAndUpdate(id, updateData, { returnDocument: "after" });
       if (updated) return res.status(200).json({ message: "Project updated", project: updated });
     } catch (dbErr) {
       const idx = memoryProjects.findIndex(p => p._id === id);
@@ -201,9 +191,79 @@ const deleteProject = async (req, res) => {
   }
 };
 
+const TECH_KEYWORDS = [
+  "React", "Next.js", "Vite", "Redux", "TypeScript", "JavaScript", "Node.js", "Express", "Python",
+  "C#", ".NET", "ASP.NET Core", "Entity Framework", "YARP", "MongoDB", "PostgreSQL", "SQL Server",
+  "Redis", "GraphQL", "Socket.io", "SignalR", "JWT", "Docker", "Kubernetes", "AWS", "Azure",
+  "TailwindCSS", "Serilog", "Razorpay", "Cloudinary", "Nodemailer", "Gemini", "OpenAI", "XeLaTeX",
+];
+
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Word-boundary match that also works for names like "C#" and ".NET"
+const detectTechStack = (content) =>
+  TECH_KEYWORDS.filter((kw) => new RegExp(`(?<![\\w.])${escapeRegex(kw)}(?![\\w])`, "i").test(content)).slice(0, 10);
+
+const parseGitHubRepoUrl = (repoUrl) => {
+  const match = String(repoUrl || "").trim().match(/github\.com\/([^/\s]+)\/([^/\s#?]+)/i);
+  if (!match) return null;
+  const owner = match[1];
+  const repo = match[2].replace(/\.git$/i, "");
+  if (!/^[\w.-]+$/.test(owner) || !/^[\w.-]+$/.test(repo)) return null;
+  return { owner, repo, repoUrl: `https://github.com/${owner}/${repo}` };
+};
+
+// HEAD resolves to the repository's default branch, whatever it is called
+const fetchGitHubReadme = async (owner, repo) => {
+  for (const file of ["README.md", "readme.md", "Readme.md"]) {
+    try {
+      const response = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/${file}`, {
+        signal: AbortSignal.timeout(8000),
+      });
+      if (response.ok) {
+        // Cap README size so a huge file can't bloat the DB or the AI prompts
+        return (await response.text()).slice(0, 100000);
+      }
+    } catch {
+      // try the next file name
+    }
+  }
+  return null;
+};
+
+// Looks a repository up through the GitHub API, which follows renames, so a project saved under an
+// old repo name gets its current URL and description. Returns null when the API can't be reached
+// (e.g. the 60 requests/hour unauthenticated limit); callers then keep the stored URL.
+const fetchGitHubRepoInfo = async (owner, repo) => {
+  try {
+    const response = await fetch(`https://api.github.com/repos/${owner}/${repo}`, {
+      headers: { Accept: "application/vnd.github+json", "User-Agent": "Sendora" },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    const parsed = parseGitHubRepoUrl(data.html_url);
+    return parsed ? { ...parsed, description: data.description || "" } : null;
+  } catch {
+    return null;
+  }
+};
+
+// First sentence of a GitHub repo description, used as a project tagline
+const taglineFromDescription = (description) => {
+  const firstSentence = String(description || "").replace(/\s+/g, " ").trim().split(/(?<=\.)\s/)[0];
+  return firstSentence.length > 200 ? `${firstSentence.slice(0, 197).trimEnd()}...` : firstSentence;
+};
+
+const findProjectByRepoUrl = (repoUrl) =>
+  ProjectReadme.findOne({
+    repoUrl: { $regex: `^${escapeRegex(repoUrl)}/?$`, $options: "i" },
+  });
+
 /**
  * POST /api/knowledge/projects/github-import
- * Ingests a project README directly from a GitHub repository URL.
+ * Ingests a project README from a GitHub repository URL. Importing a repo that is already in the
+ * knowledge base refreshes its README instead of creating a duplicate.
  */
 const importFromGitHub = async (req, res) => {
   try {
@@ -213,79 +273,160 @@ const importFromGitHub = async (req, res) => {
       return res.status(400).json({ message: "repoUrl is required (e.g. https://github.com/username/repo)" });
     }
 
-    const cleanUrl = repoUrl.trim().replace(/\/$/, "");
-    const match = cleanUrl.match(/github\.com\/([^\/]+)\/([^\/]+)/i);
-    if (!match) {
+    const parsed = parseGitHubRepoUrl(repoUrl);
+    if (!parsed) {
       return res.status(400).json({ message: "Invalid GitHub repository URL" });
     }
+    const { owner, repo } = parsed;
 
-    const owner = match[1];
-    const repo = match[2].replace(/.git$/i, "");
-    if (!/^[w.-]+$/.test(owner) || !/^[w.-]+$/.test(repo)) {
-      return res.status(400).json({ message: "Invalid GitHub repository URL" });
-    }
-    const branches = ["main", "master"];
-    let content = null;
-    let fetchedBranch = "";
-
-    for (const b of branches) {
-      const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${b}/README.md`;
-      try {
-        const response = await fetch(rawUrl, { signal: AbortSignal.timeout(8000) });
-        if (response.ok) {
-          // Cap README size so a huge file can't bloat the DB or the AI prompts
-          content = (await response.text()).slice(0, 100000);
-          fetchedBranch = b;
-          break;
-        }
-      } catch (fErr) {
-        // try next
-      }
-    }
-
+    const content = await fetchGitHubReadme(owner, repo);
     if (!content) {
-      return res.status(404).json({ message: `Could not find README.md in repository '${owner}/${repo}' on main or master branches.` });
+      return res.status(404).json({ message: `Could not find a README.md in '${owner}/${repo}' on its default branch. Is the repository public?` });
     }
 
-    const title = repo.replace(/[-_]/g, " ").replace(/\b\w/g, l => l.toUpperCase());
-    const techStack = [];
-    const techKeywords = [
-      "React", "Node.js", "Express", "MongoDB", "PostgreSQL", "TailwindCSS",
-      "TypeScript", "JavaScript", "Python", "Redux", "Docker", "AWS", "Next.js",
-      "GraphQL", "Gemini", "OpenAI", "Socket.io", "Redis", "Vite"
-    ];
-    for (const kw of techKeywords) {
-      if (new RegExp(`\\b${kw}\\b`, "i").test(content)) {
-        techStack.push(kw);
-      }
-    }
-
+    const title = repo.replace(/[-_]/g, " ").replace(/\b\w/g, (l) => l.toUpperCase());
     const payload = {
       title,
       slug: repo.toLowerCase().replace(/[^a-z0-9]/g, "-"),
-      tagline: `Imported from ${owner}/${repo} (${fetchedBranch})`,
-      techStack: techStack.slice(0, 8),
+      tagline: `Imported from ${owner}/${repo}`,
+      techStack: detectTechStack(content),
       content,
-      repoUrl: `https://github.com/${owner}/${repo}`,
+      repoUrl: parsed.repoUrl,
       isFeatured: true,
       source: "github_import",
     };
 
-    if (autoSave) {
-      let saved = null;
-      try {
-        saved = await ProjectReadme.create(payload);
-      } catch (dbErr) {
-        saved = { _id: "mem_" + Date.now(), ...payload, createdAt: new Date() };
-        memoryProjects.unshift(saved);
-      }
-      return res.status(201).json({ message: `Successfully imported ${title} from GitHub!`, project: saved });
+    if (!autoSave) {
+      return res.status(200).json({ message: "Fetched README from GitHub", preview: payload });
     }
 
-    return res.status(200).json({ message: "Fetched README from GitHub", preview: payload });
+    try {
+      const existing = await findProjectByRepoUrl(parsed.repoUrl);
+      if (existing) {
+        // Keep the user's title/tagline/featured flag; refresh what comes from GitHub
+        existing.content = content;
+        existing.techStack = payload.techStack;
+        existing.repoUrl = parsed.repoUrl;
+        await existing.save();
+        return res.status(200).json({ message: `Updated ${existing.title} with the latest README from GitHub.`, project: existing });
+      }
+      const saved = await ProjectReadme.create(payload);
+      return res.status(201).json({ message: `Successfully imported ${title} from GitHub!`, project: saved });
+    } catch (dbErr) {
+      const sameRepo = (p) => String(p.repoUrl || "").replace(/\/+$/, "").toLowerCase() === parsed.repoUrl.toLowerCase();
+      const existing = memoryProjects.find(sameRepo);
+      const saved = existing
+        ? Object.assign(existing, { content, techStack: payload.techStack, repoUrl: parsed.repoUrl, updatedAt: new Date() })
+        : { _id: "mem_" + Date.now(), ...payload, createdAt: new Date() };
+      if (!existing) memoryProjects.unshift(saved);
+      return res.status(existing ? 200 : 201).json({
+        message: `Imported ${title}, but MongoDB is unavailable so it is only kept until the server restarts.`,
+        project: saved,
+      });
+    }
   } catch (error) {
     return res.status(500).json({ message: "GitHub import failed: " + error.message });
   }
+};
+
+// Points GitHub links in the master LaTeX resume at the current name of repositories that were renamed
+const syncMasterResumeRepoLinks = async (resolveRepo) => {
+  const master = await MasterResume.findOne({ isDefault: true });
+  if (!master || !master.latexContent) return [];
+
+  let latex = master.latexContent;
+  const fixed = [];
+  const links = [...new Set(latex.match(/github\.com\/[\w.-]+\/[\w.-]+/gi) || [])];
+  for (const link of links) {
+    const parsed = parseGitHubRepoUrl(link);
+    const info = parsed && (await resolveRepo(parsed.owner, parsed.repo));
+    if (!info || info.repoUrl.toLowerCase() === parsed.repoUrl.toLowerCase()) continue;
+    latex = latex.replace(new RegExp(`${escapeRegex(link)}(?![\\w.-])`, "g"), `github.com/${info.owner}/${info.repo}`);
+    fixed.push(`${parsed.owner}/${parsed.repo} -> ${info.owner}/${info.repo}`);
+  }
+
+  if (fixed.length > 0) {
+    master.latexContent = latex;
+    await master.save();
+  }
+  return fixed;
+};
+
+/**
+ * POST /api/knowledge/projects/github-sync
+ * Re-fetches the README of every project that links to a GitHub repository, so the knowledge base
+ * used for emails and resumes matches what is currently on GitHub. Renamed repositories get their
+ * new URL, auto-generated taglines are refreshed from the repo description, and repo links in the
+ * master resume are updated to match.
+ */
+const syncProjectsFromGitHub = async (_req, res) => {
+  let projects;
+  try {
+    projects = await ProjectReadme.find({ repoUrl: { $regex: "github\\.com/", $options: "i" } });
+  } catch (dbErr) {
+    return res.status(503).json({ message: "MongoDB is unavailable, so there is nothing to sync. Check MONGO_URI." });
+  }
+
+  // The same repo can appear in several projects and in the resume; look each one up once
+  const repoInfoCache = new Map();
+  const resolveRepo = (owner, repo) => {
+    const key = `${owner}/${repo}`.toLowerCase();
+    if (!repoInfoCache.has(key)) repoInfoCache.set(key, fetchGitHubRepoInfo(owner, repo));
+    return repoInfoCache.get(key);
+  };
+
+  const results = await Promise.all(
+    projects.map(async (project) => {
+      const parsed = parseGitHubRepoUrl(project.repoUrl);
+      if (!parsed) return { title: project.title, status: "skipped", reason: "invalid repo URL" };
+
+      const info = await resolveRepo(parsed.owner, parsed.repo);
+      const repo = info || parsed;
+      const content = await fetchGitHubReadme(repo.owner, repo.repo);
+      if (!content) return { title: project.title, status: "failed", reason: `no README found at ${repo.repoUrl}` };
+
+      const changed = [];
+      if (content !== project.content) {
+        project.content = content;
+        project.techStack = detectTechStack(content);
+        changed.push("README");
+      }
+      if (info && info.repoUrl !== project.repoUrl) {
+        project.repoUrl = info.repoUrl;
+        changed.push("repo URL");
+      }
+      // Taglines the user wrote by hand are kept
+      const tagline = info && project.source !== "manual" ? taglineFromDescription(info.description) : "";
+      if (tagline && tagline !== project.tagline) {
+        project.tagline = tagline;
+        changed.push("tagline");
+      }
+      if (changed.length === 0) return { title: project.title, status: "unchanged" };
+
+      try {
+        await project.save();
+        return { title: project.title, status: "updated", changed };
+      } catch (saveErr) {
+        return { title: project.title, status: "failed", reason: saveErr.message };
+      }
+    }),
+  );
+
+  let resumeLinksFixed = [];
+  try {
+    resumeLinksFixed = await syncMasterResumeRepoLinks(resolveRepo);
+  } catch (err) {
+    console.warn("Could not update repo links in the master resume:", err.message);
+  }
+
+  const count = (status) => results.filter((r) => r.status === status).length;
+  return res.status(200).json({
+    message:
+      `GitHub sync finished: ${count("updated")} updated, ${count("unchanged")} already current, ${count("failed")} failed.` +
+      (resumeLinksFixed.length > 0 ? ` Updated renamed repo links in the master resume: ${resumeLinksFixed.join(", ")}.` : ""),
+    results,
+    resumeLinksFixed,
+  });
 };
 
 /**
@@ -382,7 +523,7 @@ const saveMasterResume = async (req, res) => {
       updated = await MasterResume.findOneAndUpdate(
         { isDefault: true },
         updateFields,
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: "after" }
       );
     } catch (dbErr) {
       memoryMasterResume = {
@@ -435,7 +576,7 @@ const resetMasterResumeToDisk = async (req, res) => {
       updated = await MasterResume.findOneAndUpdate(
         { isDefault: true },
         resetFields,
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: "after" }
       );
     } catch (dbErr) {
       memoryMasterResume = {
@@ -459,6 +600,7 @@ module.exports = {
   updateProject,
   deleteProject,
   importFromGitHub,
+  syncProjectsFromGitHub,
   getMasterResume,
   saveMasterResume,
   resetMasterResumeToDisk,

@@ -37,6 +37,8 @@ app.use(
       : { origin: process.env.NODE_ENV !== "production" }
   )
 );
+// Routes that carry an uploaded resume PDF as base64 (up to 5MB raw) get a larger body limit
+app.use(["/api/emails/send", "/api/resumes/upload"], express.json({ limit: "8mb" }));
 app.use(express.json({ limit: "2mb" }));
 
 connectDB();
@@ -51,8 +53,13 @@ app.use(async (_req, _res, next) => {
 const apiRouter = express.Router();
 
 // Health check — lets frontend detect if backend is running
+// `database` lets the UI warn when data is only kept in memory (lost on restart)
 apiRouter.get("/health", (_req, res) => {
-  res.json({ status: "ok", timestamp: new Date().toISOString() });
+  res.json({
+    status: "ok",
+    timestamp: new Date().toISOString(),
+    database: !process.env.MONGO_URI ? "not_configured" : connectDB.isConnected() ? "connected" : "disconnected",
+  });
 });
 
 apiRouter.use("/auth", authRoutes);
@@ -63,10 +70,16 @@ apiRouter.use("/knowledge", knowledgeRoutes);
 
 app.use("/api", apiRouter);
 
+// Unknown API routes get JSON (the frontend parses every response as JSON), not Express's HTML page
+app.use("/api", (req, res) => {
+  res.status(404).json({ message: `No API route for ${req.method} ${req.originalUrl}` });
+});
+
 // Global error handler — ensures no request ever returns an empty body
 app.use((err, _req, res, _next) => {
-  console.error("Unhandled error:", err);
   const status = err.status || err.statusCode || 500;
+  // Client errors such as malformed JSON or oversized bodies are expected; only log real failures
+  if (status >= 500) console.error("Unhandled error:", err);
   const message = status >= 500 && process.env.NODE_ENV === "production"
     ? "Internal server error"
     : err.message || "Internal server error";

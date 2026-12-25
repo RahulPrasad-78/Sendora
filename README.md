@@ -79,14 +79,13 @@ Paste a job description, and Sendora's AI writes a targeted, personalized cold e
 
 ### How it works
 
-1. **Fill recruiter details** — name and email address.
+1. **Fill recruiter details** — name, email address and (optionally) their role: HR / recruiter, hiring manager / team lead, engineer, leadership or product. Leave the role blank if you don't know it.
 2. **Paste the job description** — any format works.
-3. **Generate** — Google Gemini Flash analyzes your profile (from `.env`) and the JD to craft a compelling subject + body.
+3. **Generate** — Google Gemini Flash reads the JD plus your master resume and project READMEs from the knowledge base and writes a short email pitched for that role (HR is asked to consider you or forward/refer your profile; a team lead sees your most relevant technical work first). Each draft is checked for clichés, placeholders, invented experience and length, and revised once if it fails the check.
 4. **Edit the preview** — tweak anything before sending.
-5. **Attach a resume** — generate a new AI-tailored resume or pick one from your MongoDB library.
-6. **Send** — dispatched via Nodemailer (Gmail SMTP, port 465 SSL) with an auto-appended signature:
-   - 💼 LinkedIn   |   📄 Resume   |   💻 GitHub   |   🧩 LeetCode
-7. **History log** — all sent emails are saved to MongoDB and shown in a live table.
+5. **Attach a resume** — build a new AI-tailored resume, pick one from your MongoDB library, or upload your own PDF (max 5MB; saved to the library in Owner Mode).
+6. **Send** — dispatched via Nodemailer (Gmail SMTP, port 465 SSL) with a plain signature: `Best regards, <name>` and `LinkedIn | GitHub` links. A resume link is only added when no PDF is attached. Your signature details are editable in the app and remembered in the browser.
+7. **History log** — all sent emails (with recipient role and attached resume) are saved to MongoDB and shown in a live table.
 
 ---
 
@@ -149,6 +148,7 @@ Manage your project portfolio and master resume without touching code or redeplo
 
 - **MongoDB Cloud Persistence**: Store project READMEs (`.md`) and Master ATS LaTeX template (`.tex`) in MongoDB Atlas.
 - **GitHub Live Import**: Paste any public repository URL (`https://github.com/username/repo`) to auto-fetch the live README.
+- **Sync All from GitHub**: One click re-fetches the README of every linked project so emails and resumes use what's currently on GitHub. Renamed repositories get their new URL (and the link in the master resume is updated), and auto-generated taglines are refreshed from the repo description.
 - **AI Selection Toggle**: Turn projects on or off with a single click to control which projects Gemini highlights.
 - **Hybrid Fallback**: Loads from MongoDB first; automatically falls back to local disk if running offline.
 
@@ -222,8 +222,8 @@ Sendora/
 
 | Method | Endpoint | Body / Params | Description |
 |:---:|:---|:---|:---|
-| `POST` | `/api/emails/generate` | `{ jobRequirement, recruiterName }` | Generate a personalized email subject & body via AI |
-| `POST` | `/api/emails/send` | `{ recruiterName, recruiterEmail, jobRequirement, subject, body, attachResume, resumeMode, selectedResumeId }` | Send via Nodemailer SMTP; optionally attach a PDF resume |
+| `POST` | `/api/emails/generate` | `{ jobRequirement, recruiterName, recipientRole?, attachResume }` | Generate a role-aware email subject & body via AI |
+| `POST` | `/api/emails/send` | `{ recruiterName, recruiterEmail, recipientRole, jobRequirement, subject, body, attachResume, resumeMode, selectedResumeId, uploadedResume }` | Send via Nodemailer SMTP; `resumeMode` is `new`, `existing` or `upload` |
 | `GET` | `/api/emails` | — | Fetch all sent email logs from MongoDB |
 
 ### Resume Builder (`/api/resumes`)
@@ -231,6 +231,7 @@ Sendora/
 | Method | Endpoint | Body / Params | Description |
 |:---:|:---|:---|:---|
 | `POST` | `/api/resumes/generate` | `{ jobDescription }` | Generate & compile a tailored PDF resume; save to MongoDB |
+| `POST` | `/api/resumes/upload` | `{ pdfBase64, pdfFileName }` | Save your own resume PDF (max 5MB) to the library |
 | `GET` | `/api/resumes` | — | Fetch all saved resumes (excludes heavy base64 for speed) |
 | `GET` | `/api/resumes/:id/pdf` | `:id` | Stream the binary PDF directly from MongoDB |
 | `DELETE` | `/api/resumes/:id` | `:id` | Delete a saved resume |
@@ -245,6 +246,7 @@ Sendora/
 | `PUT` | `/api/knowledge/projects/:id` | `{ title, content, techStack, isFeatured }` | Update existing project README |
 | `DELETE` | `/api/knowledge/projects/:id` | `:id` | Delete project README from MongoDB |
 | `POST` | `/api/knowledge/projects/github-import` | `{ repoUrl }` | Fetch live README.md directly from a GitHub repository |
+| `POST` | `/api/knowledge/projects/github-sync` | — | Re-fetch every linked project's README from GitHub, follow renamed repos and fix their links in the master resume |
 | `GET` | `/api/knowledge/master-resume` | — | Get master ATS LaTeX resume template |
 | `POST` | `/api/knowledge/master-resume` | `{ latexContent, title }` | Save master ATS LaTeX resume to MongoDB |
 | `POST` | `/api/knowledge/master-resume/reset` | — | Reset master resume back to default disk template |
@@ -262,7 +264,7 @@ Sendora/
 
 | Method | Endpoint | Description |
 |:---:|:---|:---|
-| `GET` | `/api/health` | Returns `{ status: "ok", timestamp }` — used by frontend to detect backend status |
+| `GET` | `/api/health` | Returns `{ status: "ok", timestamp, database }` — used by frontend to detect backend status; `database` is `connected`, `disconnected` or `not_configured` (the UI warns when data is only kept in memory) |
 
 ---
 
@@ -288,14 +290,14 @@ cd Sendora
 
 ### 3. Configure environment variables
 
-Copy `.env.example` to `backend/.env`:
+Copy `backend/.env.example` to `backend/.env`:
 
 ```bash
 # Linux / macOS / Git Bash:
-cp .env.example backend/.env
+cp backend/.env.example backend/.env
 
 # Windows PowerShell:
-Copy-Item .env.example backend/.env
+Copy-Item backend/.env.example backend/.env
 ```
 
 Fill in your credentials in `backend/.env` (see [Environment Variables](#environment-variables) below).
@@ -327,26 +329,31 @@ The Vite dev server automatically proxies all `/api` requests to the backend.
 
 ## Environment Variables
 
-Copy `.env.example` to `backend/.env` and fill in the values below.
+Copy `backend/.env.example` to `backend/.env` and fill in the values below.
 
 | Variable | Required | Description |
 |:---|:---:|:---|
 | `PORT` | No | Backend port (default: `7000`) |
-| `MONGO_URI` | No* | MongoDB Atlas connection string — app runs gracefully without it |
-| `GEMINI_API_KEY` | No* | Google AI API key — falls back to a template email if absent |
+| `NODE_ENV` | Prod | Set to `production` on your host (hides internal error details, enforces `CORS_ORIGIN`) |
+| `MONGO_URI` | No* | MongoDB Atlas connection string — app runs without it, but data is then kept in memory only. In Atlas, allow your IP under **Network Access** |
+| `GEMINI_API_KEY` | No* | Google AI API key — falls back to template emails / your master resume if absent |
 | `USER_NAME` | Yes | Your full name — used in AI prompts & email signatures |
 | `OWNER_PASSCODE` | Yes | Unlocks Owner Mode (sending, editing, deleting). Use a long random value; owner tokens expire after 12h |
+| `OWNER_TOKEN_SECRET` | No | Separate random secret for signing owner tokens (recommended in production) |
 | `CORS_ORIGIN` | Prod | Comma-separated frontend origins allowed to call the API (e.g. your Vercel URL) |
-| `GEMINI_MODEL` | No | Override the Gemini model used for all AI calls |
-| `USER_LINKEDIN` | Yes | LinkedIn profile URL |
-| `USER_GITHUB` | Yes | GitHub profile URL |
-| `USER_RESUME` | Yes | Google Drive (or other) link to your resume PDF |
-| `USER_LEETCODE` | Yes | LeetCode profile URL |
+| `TRUST_PROXY_HOPS` | No | Reverse proxies in front of the API, for per-IP rate limiting (default `1`, right for Render) |
+| `GEMINI_MODEL` | No | Override the Gemini model used for all AI calls (default `gemini-3.6-flash`) |
+| `GEMINI_FALLBACK_MODELS` | No | Models tried in order when the main one is overloaded (503), out of quota (429) or retired (404). Default `gemini-3.5-flash-lite,gemini-3.1-flash-lite`; `none` disables |
+| `USER_LINKEDIN` | No | LinkedIn URL for the signature when the app doesn't send one |
+| `USER_GITHUB` | No | GitHub URL for the signature when the app doesn't send one |
+| `USER_RESUME` | No | Resume link for the signature, used only when no PDF is attached |
 | `SMTP_HOST` | Yes | SMTP server (`smtp.gmail.com`) |
 | `SMTP_PORT` | Yes | `465` for SSL, `587` for TLS |
 | `SMTP_USER` | Yes | Sender Gmail address |
 | `SMTP_PASS` | Yes | 16-character Gmail App Password |
-| `SMTP_FROM` | Yes | From address (usually same as `SMTP_USER`) |
+| `SMTP_FROM` | No | From address (defaults to `SMTP_USER`) |
+
+The frontend has one optional variable in `frontend/.env`: `VITE_API_URL` (backend base URL including `/api`). Leave it unset locally; the Vite dev server proxies `/api` to `localhost:7000`.
 
 ---
 

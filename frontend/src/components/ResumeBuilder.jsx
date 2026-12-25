@@ -148,16 +148,19 @@ export default function ResumeBuilder({
 
       setStage(STAGES.DONE);
       if (data.isQuotaExceeded || data.aiErrorMessage) {
-        setQuotaNotice(data.aiErrorMessage || "Google Gemini API daily quota limit reached (429)! The resume was compiled safely using your master base template.");
+        setQuotaNotice({
+          isQuota: Boolean(data.isQuotaExceeded),
+          text: data.aiErrorMessage || "Google Gemini API quota limit reached (429). The resume was compiled from your master base template.",
+        });
         setStatusMessage({
           type: "warning",
-          text: `⚠️ ${data.aiErrorMessage || "Google Gemini API daily quota exceeded! Compiled from base master resume."}`,
+          text: `⚠️ ${data.aiErrorMessage || "Google Gemini API quota exceeded! Compiled from base master resume."}`,
         });
       } else {
         setQuotaNotice(null);
         setStatusMessage({
           type: "success",
-          text: `✨ Tailored resume "${resumeData.title}" compiled and saved to MongoDB!`,
+          text: `✨ "${resumeData.title}": ${data.message || "tailored resume compiled."}`,
         });
       }
       if (onRefreshResumes) onRefreshResumes();
@@ -253,13 +256,14 @@ export default function ResumeBuilder({
         if (pdfUrl) URL.revokeObjectURL(pdfUrl);
         const url = URL.createObjectURL(blob);
         setPdfUrl(url);
+        setPreviewMode("pdf");
+        setStatusMessage({ type: "success", text: `✨ ${data.message || "LaTeX recompiled via XeLaTeX."}` });
+      } else {
+        // Saved without a PDF (no XeLaTeX on this server): the old preview no longer matches the code
+        if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+        setPdfUrl(null);
+        setStatusMessage({ type: "warning", text: `⚠️ ${data.message || "LaTeX saved, but no PDF was produced."}` });
       }
-
-      setPreviewMode("pdf");
-      setStatusMessage({
-        type: "success",
-        text: "✨ LaTeX recompiled via XeLaTeX and updated in MongoDB Atlas!",
-      });
       if (onRefreshResumes) onRefreshResumes();
     } catch (err) {
       setStatusMessage({
@@ -554,9 +558,11 @@ export default function ResumeBuilder({
               >
                 <AlertCircle size={18} style={{ flexShrink: 0, marginTop: "2px", color: "#f59e0b" }} />
                 <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: 700, marginBottom: "2px" }}>Google Gemini API Daily Quota Exceeded (429)</div>
+                  <div style={{ fontWeight: 700, marginBottom: "2px" }}>
+                    {quotaNotice.isQuota ? "Google Gemini API Quota Reached (429)" : "Check This Resume Before Sending"}
+                  </div>
                   <div style={{ fontSize: "0.78rem", color: "rgba(251, 191, 36, 0.9)", lineHeight: "1.45" }}>
-                    Your Google AI Studio daily free quota or rate limit has been reached. The resume was compiled safely using your <strong>Master Base Template</strong> without AI modifications. Please wait for the cooldown or check your API key quota before regenerating.
+                    {quotaNotice.text}
                   </div>
                 </div>
                 <button
@@ -907,7 +913,10 @@ export default function ResumeBuilder({
                     </td>
                     <td>
                       <div style={{ display: "flex", gap: "4px", flexWrap: "wrap", alignItems: "center" }}>
-                        {item.projectCount && (
+                        {item.source === "upload" && (
+                          <span style={{ color: "var(--text-subtle)", fontSize: "0.76rem" }}>Uploaded PDF</span>
+                        )}
+                        {item.source !== "upload" && item.projectCount > 0 && (
                           <span style={{ fontSize: "0.66rem", padding: "2px 6px", background: "rgba(217, 119, 6, 0.15)", color: "var(--accent-gold)", borderRadius: "4px", fontWeight: 700 }}>
                             {item.projectCount} {item.projectCount === 1 ? "Project" : "Projects"}
                           </span>
@@ -918,7 +927,7 @@ export default function ResumeBuilder({
                               {p}
                             </span>
                           ))
-                        ) : (
+                        ) : item.source !== "upload" && (
                           <span style={{ color: "var(--text-subtle)", fontSize: "0.76rem" }}>Base Projects</span>
                         )}
                       </div>
@@ -932,7 +941,7 @@ export default function ResumeBuilder({
                             </span>
                           ))
                         ) : (
-                          <span style={{ color: "var(--text-subtle)", fontSize: "0.76rem" }}>Core Tech</span>
+                          <span style={{ color: "var(--text-subtle)", fontSize: "0.76rem" }}>{item.source === "upload" ? "-" : "Core Tech"}</span>
                         )}
                       </div>
                     </td>
@@ -950,15 +959,17 @@ export default function ResumeBuilder({
                         >
                           <Eye size={13} />
                         </button>
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          style={{ padding: "4px 8px", fontSize: "0.74rem" }}
-                          title="Edit LaTeX Code & Recompile"
-                          onClick={() => handleSelectSavedResume(item, "latex")}
-                        >
-                          <Code size={13} />
-                        </button>
+                        {item.source !== "upload" && (
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ padding: "4px 8px", fontSize: "0.74rem" }}
+                            title="Edit LaTeX Code & Recompile"
+                            onClick={() => handleSelectSavedResume(item, "latex")}
+                          >
+                            <Code size={13} />
+                          </button>
+                        )}
                         <a
                           href={`${API}/resumes/${item._id}/pdf`}
                           target="_blank"

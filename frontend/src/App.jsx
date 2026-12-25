@@ -19,9 +19,90 @@ import {
   Eye,
   Database,
   BookOpen,
+  Upload,
 } from "lucide-react";
 import ResumeBuilder from "./components/ResumeBuilder";
 import KnowledgeBaseManager from "./components/KnowledgeBaseManager";
+
+// Recipient roles offered in the outreach form. The backend tailors the pitch to the role
+// (e.g. HR gets asked to forward/refer, a team lead sees technical detail first); `hint` tells the
+// user how the email will be pitched for that group.
+const RECIPIENT_ROLE_GROUPS = [
+  {
+    label: "HR & Recruiting",
+    hint: "HR / recruiter: short fit summary, then asks them to consider you or forward/refer your profile.",
+    roles: [
+      "HR", "HR Manager", "HR Business Partner", "HR Executive", "Recruiter", "Technical Recruiter",
+      "Senior Recruiter", "Recruitment Manager", "Talent Acquisition Specialist", "Talent Acquisition Manager",
+      "Campus Recruiter", "University Recruiter", "Hiring Coordinator", "People Operations", "Head of Talent",
+    ],
+  },
+  {
+    label: "Hiring & Team Leadership",
+    hint: "Lead / manager: shows your most relevant technical work first, then asks for a referral or a short call.",
+    roles: [
+      "Hiring Manager", "Team Lead", "Tech Lead", "Engineering Manager", "Senior Engineering Manager",
+      "Development Manager", "Delivery Manager", "Software Architect", "Solutions Architect",
+      "Principal Engineer", "Staff Engineer",
+    ],
+  },
+  {
+    label: "Engineers (potential referrers)",
+    hint: "Engineer: peer-to-peer, shows technical overlap, then asks for a referral.",
+    roles: [
+      "Software Engineer", "Associate Software Engineer", "Senior Software Engineer", "Software Developer",
+      "SDE I", "SDE II", "SDE III", "Frontend Engineer", "Backend Engineer", "Full Stack Engineer",
+      "Web Developer", "React Developer", "Node.js Developer", ".NET Developer", "Java Developer",
+      "Python Developer", "Mobile Engineer", "Android Developer", "iOS Developer", "DevOps Engineer",
+      "Site Reliability Engineer (SRE)", "Platform Engineer", "Cloud Engineer", "Data Engineer",
+      "Data Analyst", "Data Scientist", "Machine Learning Engineer", "AI Engineer", "QA / SDET Engineer",
+      "Security Engineer", "Embedded Engineer", "Support Engineer", "Database Administrator",
+    ],
+  },
+  {
+    label: "Senior Leadership",
+    hint: "Leadership: very short and direct, asks to be considered or pointed to the right person.",
+    roles: [
+      "Founder / Co-founder", "CEO", "CTO", "VP of Engineering", "Director of Engineering",
+      "Head of Engineering",
+    ],
+  },
+  {
+    label: "Product, Project & Design",
+    hint: "Product / design: accessible detail, asks for a referral or intro to the hiring manager.",
+    roles: [
+      "Product Manager", "Technical Product Manager", "Product Owner", "Project Manager", "Program Manager",
+      "Scrum Master", "Business Analyst", "UI/UX Designer", "Product Designer",
+    ],
+  },
+];
+
+const PROFILE_STORAGE_KEY = "sendora_sender_profile";
+const DEFAULT_PROFILE = {
+  senderName: "Rahul Prasad",
+  linkedin: "https://www.linkedin.com/in/rahul-prasad-/",
+  github: "https://github.com/RahulPrasad-78",
+  // Public link to your resume (e.g. Google Drive). Only used when no PDF is attached.
+  resumeLink: "",
+};
+
+const loadSavedProfile = () => {
+  try {
+    return { ...DEFAULT_PROFILE, ...JSON.parse(localStorage.getItem(PROFILE_STORAGE_KEY) || "{}") };
+  } catch {
+    return DEFAULT_PROFILE;
+  }
+};
+
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+
+const readFileAsBase64 = (file) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+    reader.onerror = () => reject(new Error("Could not read the file."));
+    reader.readAsDataURL(file);
+  });
 
 export default function App() {
   // Navigation State: 'outreach' (Send Mail) | 'resumes' (AI Resume Builder) | 'categorizer' (Email Triage)
@@ -31,11 +112,11 @@ export default function App() {
   const [jobRequirement, setJobRequirement] = useState("");
   const [recruiterName, setRecruiterName] = useState("");
   const [recruiterEmail, setRecruiterEmail] = useState("");
-  const [senderName, setSenderName] = useState("Rahul Prasad");
-  const [linkedin, setLinkedin] = useState("https://www.linkedin.com/in/rahul-prasad-/");
-  const [resumeLink, setResumeLink] = useState("https://drive.google.com/file/d/REDACTED/view?usp=drive_link");
-  const [github, setGithub] = useState("https://github.com/RahulPrasad-78");
-  const [leetcode, setLeetcode] = useState("https://leetcode.com/u/Rahul__78/");
+  const [recipientRole, setRecipientRole] = useState("");
+  // Sender profile is editable in the "Signature" drawer and remembered in this browser
+  const [profile, setProfile] = useState(loadSavedProfile);
+  const { senderName, linkedin, github, resumeLink } = profile;
+  const updateProfile = (field, value) => setProfile((prev) => ({ ...prev, [field]: value }));
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
@@ -47,10 +128,25 @@ export default function App() {
   // --- RESUME ATTACHMENT & MONGODB RESUME STATE ---
   const [savedResumes, setSavedResumes] = useState([]);
   const [attachResume, setAttachResume] = useState(true);
-  const [resumeMode, setResumeMode] = useState("new"); // 'new' | 'existing'
+  const [resumeMode, setResumeMode] = useState("new"); // 'new' | 'existing' | 'upload'
   const [selectedResumeId, setSelectedResumeId] = useState("");
   const [generatedNewResume, setGeneratedNewResume] = useState(null);
   const [isBuildingOutreachResume, setIsBuildingOutreachResume] = useState(false);
+  // Manually uploaded PDF: { pdfFileName, pdfBase64, sizeKB, previewUrl, _id? }
+  const [uploadedResume, setUploadedResume] = useState(null);
+  const [isUploadingResume, setIsUploadingResume] = useState(false);
+
+  useEffect(() => {
+    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+  }, [profile]);
+
+  // Release the blob URL of a replaced upload preview
+  useEffect(() => {
+    const url = uploadedResume?.previewUrl;
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [uploadedResume?.previewUrl]);
 
   // --- OWNER AUTHENTICATION & ACCESS CONTROL STATE ---
   const [isOwner, setIsOwner] = useState(false);
@@ -78,6 +174,9 @@ export default function App() {
   // Shared UI Banner
   const [statusMessage, setStatusMessage] = useState(null);
   const [backendDown, setBackendDown] = useState(false);
+  // "connected" | "disconnected" | "not_configured" (from /api/health); anything but connected means
+  // resumes, projects and history live in server memory and are lost on restart
+  const [dbStatus, setDbStatus] = useState(null);
 
   // Fetch Outreach Logs
   const fetchOutreachLogs = async (token = ownerToken) => {
@@ -99,8 +198,9 @@ export default function App() {
     }
   };
 
-  // Fetch Saved Resumes from MongoDB
-  const fetchSavedResumes = async (token = ownerToken) => {
+  // Fetch Saved Resumes from MongoDB. autoSelect (used on page load / login) preselects the newest
+  // resume; refreshes after an upload or build leave the user's current choice alone.
+  const fetchSavedResumes = async (token = ownerToken, { autoSelect = false } = {}) => {
     if (!token) {
       setSavedResumes([]);
       return;
@@ -111,7 +211,7 @@ export default function App() {
         const data = await res.json();
         const list = Array.isArray(data) ? data : [];
         setSavedResumes(list);
-        if (list.length > 0 && !selectedResumeId) {
+        if (autoSelect && list.length > 0 && !selectedResumeId) {
           setSelectedResumeId(list[0]._id);
           setResumeMode("existing"); // Auto-select existing to save time!
         }
@@ -131,10 +231,12 @@ export default function App() {
           const r = await fetch(`${API}/health`);
           if (r.ok) {
             setBackendDown(false);
+            const health = await r.json().catch(() => ({}));
+            setDbStatus(health.database || null);
             if (attempt > 0) {
               // Backend just woke up: reload data that failed while it was asleep
               fetchOutreachLogs();
-              fetchSavedResumes();
+              fetchSavedResumes(ownerToken, { autoSelect: true });
               checkOwnerAuth(ownerToken);
             }
             return;
@@ -149,7 +251,7 @@ export default function App() {
     checkHealth();
 
     fetchOutreachLogs();
-    fetchSavedResumes();
+    fetchSavedResumes(ownerToken, { autoSelect: true });
     checkOwnerAuth(ownerToken);
     return () => {
       cancelled = true;
@@ -205,7 +307,7 @@ export default function App() {
       localStorage.setItem("sendora_owner_token", token);
       setIsOwner(true);
       fetchOutreachLogs(token);
-      fetchSavedResumes(token);
+      fetchSavedResumes(token, { autoSelect: true });
       setIsOwnerModalOpen(false);
       setOwnerPasscodeInput("");
       setStatusMessage({
@@ -270,13 +372,84 @@ export default function App() {
     }
   };
 
+  // Manual PDF upload: kept in memory so it can be attached right away, and saved to MongoDB
+  // (owner only) so it also shows up under "Select Existing" for later emails.
+  const handleResumeFileChange = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+
+    if (file.type !== "application/pdf" && !/\.pdf$/i.test(file.name)) {
+      setStatusMessage({ type: "error", text: "Please choose a PDF file." });
+      return;
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setStatusMessage({ type: "error", text: `That PDF is ${Math.round(file.size / 1024)}KB; the limit is 5MB.` });
+      return;
+    }
+
+    setIsUploadingResume(true);
+    try {
+      const pdfBase64 = await readFileAsBase64(file);
+      const upload = {
+        pdfFileName: file.name,
+        pdfBase64,
+        sizeKB: Math.round(file.size / 1024),
+        previewUrl: URL.createObjectURL(file),
+      };
+      setUploadedResume(upload);
+
+      if (!isOwner) {
+        setStatusMessage({ type: "success", text: `📎 "${file.name}" is ready to attach.` });
+        return;
+      }
+
+      const res = await fetch(`${API}/resumes/upload`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-owner-key": ownerToken },
+        body: JSON.stringify({ pdfBase64, pdfFileName: file.name }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.data) {
+        setUploadedResume({ ...upload, _id: data.data._id });
+        fetchSavedResumes();
+        setStatusMessage({ type: "success", text: `📎 "${file.name}" will be attached and is saved to your resume library.` });
+      } else {
+        setStatusMessage({
+          type: "warning",
+          text: `📎 "${file.name}" will be attached to this email. ${data.message || "It could not be saved to MongoDB for later."}`,
+        });
+      }
+    } catch (err) {
+      setStatusMessage({ type: "error", text: `Could not load the PDF: ${err.message}` });
+    } finally {
+      setIsUploadingResume(false);
+    }
+  };
+
+  // Name of the PDF that will be attached, for the preview panel
+  const attachmentLabel = !attachResume
+    ? ""
+    : resumeMode === "existing"
+      ? savedResumes.find((r) => r._id === selectedResumeId)?.pdfFileName || savedResumes.find((r) => r._id === selectedResumeId)?.title || ""
+      : resumeMode === "upload"
+        ? uploadedResume?.pdfFileName || ""
+        : generatedNewResume?.pdfFileName || "Tailored resume for this JD (built on send)";
+
   // Switch from ResumeBuilder to Outreach with a resume selected
   const handleApplyResumeFromBuilder = (resume) => {
     setActiveTab("outreach");
     setAttachResume(true);
-    setResumeMode("existing");
-    setSelectedResumeId(resume._id);
-    if (!jobRequirement.trim() && resume.jobDescription) {
+    if (String(resume._id).startsWith("preview_")) {
+      // Viewer Mode previews aren't saved, so attach the PDF itself rather than a library entry
+      setResumeMode("new");
+      setGeneratedNewResume(resume);
+    } else {
+      setResumeMode("existing");
+      setSelectedResumeId(resume._id);
+    }
+    // Uploaded PDFs carry a placeholder instead of a real job description
+    if (!jobRequirement.trim() && resume.jobDescription && resume.source !== "upload") {
       setJobRequirement(resume.jobDescription);
     }
     setStatusMessage({
@@ -303,8 +476,9 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           jobRequirement,
-          recruiterName: recruiterName || "Hiring Manager",
-          recruiterEmail,
+          recruiterName,
+          recipientRole,
+          attachResume,
         }),
       });
 
@@ -318,10 +492,15 @@ export default function App() {
           type: "warning",
           text: `⚠️ ${data.aiErrorMessage || "Google Gemini API daily quota limit exceeded! Loaded default email fallback."}`,
         });
+      } else if (data.reviewNotes && data.reviewNotes.length > 0) {
+        setStatusMessage({
+          type: "warning",
+          text: `Draft ready, but check it before sending: ${data.reviewNotes.join(" ")}`,
+        });
       } else {
         setStatusMessage({
           type: "success",
-          text: '✨ AI framed your email successfully! Review and click "Send Email via Nodemailer".',
+          text: `✨ Draft written${recipientRole ? ` for a ${recipientRole}` : ""}. Review it, edit anything you like, then send.`,
         });
       }
     } catch (err) {
@@ -351,6 +530,14 @@ export default function App() {
       setStatusMessage({ type: "error", text: "Please generate or enter an email Subject and Body." });
       return;
     }
+    if (attachResume && resumeMode === "upload" && !uploadedResume) {
+      setStatusMessage({ type: "error", text: "Choose a PDF to upload, or untick the resume attachment." });
+      return;
+    }
+    if (attachResume && resumeMode === "existing" && !selectedResumeId) {
+      setStatusMessage({ type: "error", text: "Select a saved resume, or untick the resume attachment." });
+      return;
+    }
 
     setIsSending(true);
     setStatusMessage(null);
@@ -363,8 +550,9 @@ export default function App() {
           "x-owner-key": ownerToken,
         },
         body: JSON.stringify({
-          recruiterName: recruiterName || "Hiring Manager",
-          recruiterEmail,
+          recruiterName,
+          recruiterEmail: recruiterEmail.trim(),
+          recipientRole,
           jobRequirement,
           subject,
           body,
@@ -372,10 +560,13 @@ export default function App() {
           linkedin,
           resumeLink,
           github,
-          leetcode,
           attachResume,
           resumeMode,
           selectedResumeId: resumeMode === "existing" ? selectedResumeId : null,
+          uploadedResume:
+            resumeMode === "upload" && uploadedResume
+              ? { pdfFileName: uploadedResume.pdfFileName, pdfBase64: uploadedResume.pdfBase64, _id: uploadedResume._id }
+              : null,
           newResumeData: resumeMode === "new" ? generatedNewResume : null,
         }),
       });
@@ -385,7 +576,7 @@ export default function App() {
 
       setStatusMessage({
         type: "success",
-        text: `🚀 ${data.message} to ${recruiterEmail}!`,
+        text: `🚀 Sent to ${recruiterEmail.trim()}${data.attachedResume ? ` with "${data.attachedResume}" attached` : ""}.`,
       });
       fetchOutreachLogs();
       fetchSavedResumes();
@@ -491,9 +682,9 @@ export default function App() {
             </button>
           )}
 
-          <span className="status-badge">
-            <span className="status-dot"></span>
-            System Ready
+          <span className="status-badge" title={backendDown ? "The backend API is not responding" : dbStatus && dbStatus !== "connected" ? "MongoDB is not connected; data is kept in server memory only" : "Backend and database are connected"}>
+            <span className="status-dot" style={backendDown ? { background: "var(--accent-crimson)" } : dbStatus && dbStatus !== "connected" ? { background: "var(--accent-gold)" } : undefined}></span>
+            {backendDown ? "Backend Offline" : dbStatus && dbStatus !== "connected" ? "In-Memory Mode" : "System Ready"}
           </span>
         </div>
       </header>
@@ -514,6 +705,20 @@ export default function App() {
             ⚠️ Backend server is not running.&nbsp;
             Open a terminal in the <strong>Sendora</strong> root folder and run:&nbsp;
             <code style={{ background: "#18181B", color: "#FAF8F5", padding: "2px 8px", borderRadius: "4px", fontFamily: "monospace" }}>npm run dev</code>
+          </span>
+        </div>
+      )}
+
+      {/* Database Offline Warning: saves silently fall back to server memory */}
+      {!backendDown && dbStatus && dbStatus !== "connected" && (
+        <div className="banner banner-warning">
+          <AlertCircle size={20} />
+          <span>
+            {dbStatus === "not_configured"
+              ? "MONGO_URI is not set on the server, so "
+              : "The server can't reach MongoDB, so "}
+            resumes, projects and email history are kept in memory only and will be lost when the backend restarts.
+            {dbStatus === "disconnected" && " Check MONGO_URI and that your IP address is allowed under Network Access in MongoDB Atlas."}
           </span>
         </div>
       )}
@@ -611,13 +816,39 @@ export default function App() {
                 </div>
 
                 <div className="form-group">
+                  <label className="form-label">Recipient Role (optional)</label>
+                  <select
+                    className="form-select"
+                    value={recipientRole}
+                    onChange={(e) => setRecipientRole(e.target.value)}
+                  >
+                    <option value="">Not specified</option>
+                    {RECIPIENT_ROLE_GROUPS.map((group) => (
+                      <optgroup key={group.label} label={group.label}>
+                        {group.roles.map((role) => (
+                          <option key={role} value={role}>{role}</option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                  <p style={{ fontSize: "0.76rem", color: "var(--text-muted)", marginTop: "6px" }}>
+                    {RECIPIENT_ROLE_GROUPS.find((group) => group.roles.includes(recipientRole))?.hint ||
+                      "Leave blank if you don't know their role. The email will work for HR or engineering readers."}
+                  </p>
+                </div>
+
+                <div className="form-group">
                   <label className="form-label">Job Requirement / Description *</label>
                   <textarea
                     className="form-textarea"
                     placeholder="Paste the job description, required skills, or key responsibilities here..."
                     required
                     value={jobRequirement}
-                    onChange={(e) => setJobRequirement(e.target.value)}
+                    onChange={(e) => {
+                      setJobRequirement(e.target.value);
+                      // A resume built for the previous JD no longer matches
+                      if (generatedNewResume) setGeneratedNewResume(null);
+                    }}
                   />
                 </div>
 
@@ -661,7 +892,56 @@ export default function App() {
                           />
                           <span>📂 Select Existing from MongoDB ({savedResumes.length})</span>
                         </label>
+                        <label
+                          className={`radio-option ${resumeMode === "upload" ? "selected" : ""}`}
+                          onClick={() => setResumeMode("upload")}
+                        >
+                          <input
+                            type="radio"
+                            name="resumeMode"
+                            checked={resumeMode === "upload"}
+                            onChange={() => setResumeMode("upload")}
+                          />
+                          <span>📤 Upload My Own PDF</span>
+                        </label>
                       </div>
+
+                      {resumeMode === "upload" && (
+                        <div className="resume-mode-subpanel">
+                          <p style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginBottom: "8px" }}>
+                            Attach a resume PDF from your computer (max 5MB). In Owner Mode it's also saved to MongoDB, so you can pick it under "Select Existing" next time.
+                          </p>
+                          <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+                            <label
+                              className="btn-secondary"
+                              style={{ fontSize: "0.8rem", padding: "6px 12px", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "6px" }}
+                            >
+                              {isUploadingResume ? <Loader2 className="spin" size={14} /> : <Upload size={14} />}
+                              {uploadedResume ? "Choose a Different PDF" : "Choose PDF"}
+                              <input
+                                type="file"
+                                accept="application/pdf,.pdf"
+                                style={{ display: "none" }}
+                                disabled={isUploadingResume}
+                                onChange={handleResumeFileChange}
+                              />
+                            </label>
+                            {uploadedResume && (
+                              <span style={{ fontSize: "0.8rem", color: "var(--accent-green)", fontWeight: "600", display: "flex", alignItems: "center", gap: "6px" }}>
+                                <CheckCircle2 size={15} /> {uploadedResume.pdfFileName} ({uploadedResume.sizeKB}KB)
+                                <a
+                                  href={uploadedResume.previewUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  style={{ color: "var(--text-main)", fontWeight: "700", textDecoration: "underline", marginLeft: "4px" }}
+                                >
+                                  View PDF
+                                </a>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
 
                       {resumeMode === "new" && (
                         <div className="resume-mode-subpanel">
@@ -723,9 +1003,12 @@ export default function App() {
                                   value={selectedResumeId}
                                   onChange={(e) => setSelectedResumeId(e.target.value)}
                                 >
+                                  {!selectedResumeId && <option value="">Choose a resume...</option>}
                                   {savedResumes.map((r) => (
                                     <option key={r._id} value={r._id}>
-                                      {r.title} ({r.targetRole || "Software Engineer"}{r.company ? ` · ${r.company}` : ""})
+                                      {r.source === "upload"
+                                        ? `${r.title} (Uploaded PDF)`
+                                        : `${r.title} (${r.targetRole || "Software Engineer"}${r.company ? ` · ${r.company}` : ""})`}
                                     </option>
                                   ))}
                                 </select>
@@ -749,12 +1032,12 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Regards & Social Links Drawer */}
+                {/* Sender profile used for the email signature */}
                 <div className="profile-panel">
                   <div className="profile-panel-header" onClick={() => setShowProfileDrawer(!showProfileDrawer)}>
                     <span className="profile-panel-title">
                       <ShieldCheck size={16} />
-                      Sender Regards Profiles (Appended to Email)
+                      Your Signature Details (saved in this browser)
                     </span>
                     {showProfileDrawer ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
                   </div>
@@ -768,7 +1051,7 @@ export default function App() {
                           className="form-input"
                           placeholder="Your full name"
                           value={senderName}
-                          onChange={(e) => setSenderName(e.target.value)}
+                          onChange={(e) => updateProfile("senderName", e.target.value)}
                         />
                       </div>
                       <div>
@@ -778,17 +1061,7 @@ export default function App() {
                           className="form-input"
                           placeholder="https://linkedin.com/in/your-profile"
                           value={linkedin}
-                          onChange={(e) => setLinkedin(e.target.value)}
-                        />
-                      </div>
-                      <div>
-                        <label className="form-label">Resume Link / URL</label>
-                        <input
-                          type="url"
-                          className="form-input"
-                          placeholder="https://your-resume-link"
-                          value={resumeLink}
-                          onChange={(e) => setResumeLink(e.target.value)}
+                          onChange={(e) => updateProfile("linkedin", e.target.value)}
                         />
                       </div>
                       <div>
@@ -798,18 +1071,28 @@ export default function App() {
                           className="form-input"
                           placeholder="https://github.com/your-username"
                           value={github}
-                          onChange={(e) => setGithub(e.target.value)}
+                          onChange={(e) => updateProfile("github", e.target.value)}
                         />
                       </div>
-                      <div style={{ gridColumn: "1 / -1" }}>
-                        <label className="form-label">LeetCode Profile URL</label>
+                      <div>
+                        <label className="form-label">Resume Link (used only when no PDF is attached)</label>
                         <input
                           type="url"
                           className="form-input"
-                          placeholder="https://leetcode.com/your-username"
-                          value={leetcode}
-                          onChange={(e) => setLeetcode(e.target.value)}
+                          placeholder="https://drive.google.com/..."
+                          value={resumeLink}
+                          onChange={(e) => updateProfile("resumeLink", e.target.value)}
                         />
+                      </div>
+                      <div style={{ gridColumn: "1 / -1", textAlign: "right" }}>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ fontSize: "0.76rem", padding: "5px 10px" }}
+                          onClick={() => setProfile(DEFAULT_PROFILE)}
+                        >
+                          Reset to defaults
+                        </button>
                       </div>
                     </div>
                   )}
@@ -863,54 +1146,39 @@ export default function App() {
                   />
                 </div>
 
-                {/* Regards Signature Preview */}
+                {/* Signature preview: mirrors what the backend appends on send */}
                 <div className="regards-preview-box">
                   <div className="regards-preview-title">
-                    <span>Email Signature (Appended Automatically on Send)</span>
+                    <span>Signature (added automatically when sent)</span>
                   </div>
                   <div className="regards-signature-content">
-                    <p style={{ margin: "0 0 3px 0", fontSize: "0.85rem", color: "var(--text-muted)" }}>
+                    <p style={{ margin: "0 0 2px 0", fontSize: "0.88rem", color: "var(--text-main)" }}>
                       Best regards,
                     </p>
-                    <p style={{ margin: "0 0 8px 0", fontSize: "0.92rem", fontWeight: 600, color: "var(--text-main)" }}>
+                    <p style={{ margin: "0 0 2px 0", fontSize: "0.88rem", color: "var(--text-main)" }}>
                       {senderName}
                     </p>
                     <div className="regards-signature-links">
-                      {linkedin && (
-                        <div>
-                          <span className="sig-label">LinkedIn:</span>{" "}
-                          <a href={linkedin} target="_blank" rel="noreferrer">{linkedin}</a>
-                        </div>
-                      )}
-                      {github && (
-                        <div>
-                          <span className="sig-label">GitHub:</span>{" "}
-                          <a href={github} target="_blank" rel="noreferrer">{github}</a>
-                        </div>
-                      )}
-                      {leetcode && (
-                        <div>
-                          <span className="sig-label">LeetCode:</span>{" "}
-                          <a href={leetcode} target="_blank" rel="noreferrer">{leetcode}</a>
-                        </div>
-                      )}
-                      {resumeLink && (
-                        <div>
-                          <span className="sig-label">Resume:</span>{" "}
-                          <a href={resumeLink} target="_blank" rel="noreferrer">View Online Resume</a>
-                        </div>
-                      )}
+                      {[
+                        { label: "LinkedIn", url: linkedin },
+                        { label: "GitHub", url: github },
+                        { label: "Resume", url: attachResume ? "" : resumeLink },
+                      ]
+                        .filter((link) => link.url)
+                        .map((link, i) => (
+                          <span key={link.label}>
+                            {i > 0 && <span style={{ color: "var(--text-subtle)", marginRight: "6px" }}>|</span>}
+                            <a href={link.url} target="_blank" rel="noreferrer">{link.label}</a>
+                          </span>
+                        ))}
                     </div>
-
-                    {attachResume && (
-                      <div className="regards-signature-attachment">
-                        Attachment:{" "}
-                        {resumeMode === "existing"
-                          ? (savedResumes.find((r) => r._id === selectedResumeId)?.title || "Selected Resume (PDF)")
-                          : (generatedNewResume ? generatedNewResume.title : "Tailored Resume for this JD (PDF)")}
-                      </div>
-                    )}
                   </div>
+                  {attachResume && (
+                    <div className="regards-signature-attachment">
+                      <Paperclip size={13} style={{ verticalAlign: "-2px", marginRight: "4px" }} />
+                      {attachmentLabel || (resumeMode === "upload" ? "No PDF chosen yet" : "No resume selected yet")}
+                    </div>
+                  )}
                 </div>
 
                 <div style={{ marginTop: "18px" }}>
@@ -979,6 +1247,9 @@ export default function App() {
                       <tr key={log._id || idx}>
                         <td style={{ fontWeight: "700", color: "var(--text-main)" }}>
                           {log.recruiterName || "Hiring Manager"}
+                          {log.recipientRole && (
+                            <div style={{ fontSize: "0.74rem", fontWeight: 500, color: "var(--text-muted)" }}>{log.recipientRole}</div>
+                          )}
                         </td>
                         <td>{log.recruiterEmail}</td>
                         <td style={{ maxWidth: "340px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>

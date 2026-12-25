@@ -100,7 +100,8 @@ const getCategorizedEmails = async (req, res) => {
           (e) =>
             (e.subject && e.subject.toLowerCase().includes(s)) ||
             (e.senderName && e.senderName.toLowerCase().includes(s)) ||
-            (e.summary && e.summary.toLowerCase().includes(s))
+            (e.summary && e.summary.toLowerCase().includes(s)) ||
+            (e.rawContent && e.rawContent.toLowerCase().includes(s))
         );
       }
     }
@@ -134,7 +135,7 @@ const updateEmailStatus = async (req, res) => {
     if (!mongoose.isValidObjectId(id)) {
       return res.status(400).json({ message: "Invalid email id" });
     }
-    const updated = await CategorizedEmail.findByIdAndUpdate(id, { status }, { new: true });
+    const updated = await CategorizedEmail.findByIdAndUpdate(id, { status }, { returnDocument: "after" });
     if (!updated) {
       return res.status(404).json({ message: "Email record not found" });
     }

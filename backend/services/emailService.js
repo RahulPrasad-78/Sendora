@@ -79,103 +79,24 @@ const safeUrl = (url) => {
   }
 };
 
-const formatDisplayLink = (url, fallbackLabel) => {
-  if (!url) return "";
-  try {
-    const parsed = new URL(url);
-    if (
-      parsed.hostname.includes("drive.google.com") ||
-      parsed.hostname.includes("docs.google.com")
-    ) {
-      return fallbackLabel || "View Online Resume";
-    }
-    const display = (parsed.hostname + parsed.pathname)
-      .replace(/^www\./, "")
-      .replace(/\/$/, "");
-    return display || fallbackLabel || url;
-  } catch {
-    return fallbackLabel || url;
-  }
-};
-
-const buildRegardsFooter = ({
-  senderName,
-  linkedin,
-  resumeLink,
-  github,
-  leetcode,
-  attachedResumeName,
-}) => {
+// Plain signature, like one typed in Gmail: sign-off, name, then short linked labels.
+// The resume link is only added when no PDF is attached, since the attachment already covers it.
+const buildSignature = ({ senderName, linkedin, github, resumeLink, hasAttachment }) => {
   const name = senderName || process.env.USER_NAME || "Rahul Prasad";
-  const linkedinUrl = safeUrl(linkedin || process.env.USER_LINKEDIN);
-  const resumeUrl = safeUrl(resumeLink || process.env.USER_RESUME);
-  const githubUrl = safeUrl(github || process.env.USER_GITHUB);
-  const leetcodeUrl = safeUrl(leetcode || process.env.USER_LEETCODE);
+  const links = [
+    { label: "LinkedIn", url: safeUrl(linkedin || process.env.USER_LINKEDIN) },
+    { label: "GitHub", url: safeUrl(github || process.env.USER_GITHUB) },
+    { label: "Resume", url: hasAttachment ? "" : safeUrl(resumeLink || process.env.USER_RESUME) },
+  ].filter((link) => link.url);
 
-  const textFooterLines = [
-    "",
-    "Best regards,",
-    name,
-    "",
-  ];
+  const textSignature = ["Best regards,", name, ...links.map((link) => `${link.label}: ${link.url}`)].join("\n");
 
-  if (linkedinUrl) textFooterLines.push(`LinkedIn: ${linkedinUrl}`);
-  if (githubUrl) textFooterLines.push(`GitHub: ${githubUrl}`);
-  if (leetcodeUrl) textFooterLines.push(`LeetCode: ${leetcodeUrl}`);
-  if (resumeUrl) textFooterLines.push(`Resume: ${resumeUrl}`);
+  const htmlLinks = links
+    .map((link) => `<a href="${escapeHtml(link.url)}" style="color: #1a73e8;">${link.label}</a>`)
+    .join(" | ");
+  const htmlSignature = `<p style="margin: 18px 0 0 0;">Best regards,<br>${escapeHtml(name)}${htmlLinks ? `<br>${htmlLinks}` : ""}</p>`;
 
-  if (attachedResumeName) {
-    textFooterLines.push(`Attachment: ${attachedResumeName} (PDF)`);
-  }
-
-  const textFooter = textFooterLines.join("\n");
-
-  const linkedinDisplay = formatDisplayLink(linkedinUrl, "LinkedIn Profile");
-  const githubDisplay = formatDisplayLink(githubUrl, "GitHub Profile");
-  const leetcodeDisplay = formatDisplayLink(leetcodeUrl, "LeetCode Profile");
-  const resumeDisplay = formatDisplayLink(resumeUrl, "View Online Resume");
-
-  const linkRows = [];
-  if (linkedinUrl) {
-    linkRows.push(
-      `<div>LinkedIn: <a href="${escapeHtml(linkedinUrl)}" target="_blank" style="color: #0969da; text-decoration: underline;">${escapeHtml(linkedinDisplay)}</a></div>`
-    );
-  }
-  if (githubUrl) {
-    linkRows.push(
-      `<div>GitHub: <a href="${escapeHtml(githubUrl)}" target="_blank" style="color: #0969da; text-decoration: underline;">${escapeHtml(githubDisplay)}</a></div>`
-    );
-  }
-  if (leetcodeUrl) {
-    linkRows.push(
-      `<div>LeetCode: <a href="${escapeHtml(leetcodeUrl)}" target="_blank" style="color: #0969da; text-decoration: underline;">${escapeHtml(leetcodeDisplay)}</a></div>`
-    );
-  }
-  if (resumeUrl) {
-    linkRows.push(
-      `<div>Resume: <a href="${escapeHtml(resumeUrl)}" target="_blank" style="color: #0969da; text-decoration: underline;">${escapeHtml(resumeDisplay)}</a></div>`
-    );
-  }
-
-  const attachedNoteHtml = attachedResumeName
-    ? `<div style="margin-top: 10px; font-size: 13px; color: #57606a;">Attachment: ${escapeHtml(attachedResumeName)} (PDF)</div>`
-    : "";
-
-  const htmlFooter = `
-<div style="margin-top: 28px; padding-top: 16px; border-top: 1px solid #e1e4e8; font-size: 14px; line-height: 1.6; color: #24292f;">
-  <p style="margin: 0 0 4px 0; font-size: 14px; color: #24292f;">Best regards,</p>
-  <p style="margin: 0 0 12px 0; font-size: 15px; font-weight: 600; color: #24292f;">${escapeHtml(name)}</p>
-  ${
-    linkRows.length > 0
-      ? `<div style="font-size: 13px; line-height: 1.6; color: #57606a;">
-    ${linkRows.join("\n    ")}
-  </div>`
-      : ""
-  }
-  ${attachedNoteHtml}
-</div>`;
-
-  return { textFooter, htmlFooter };
+  return { textSignature, htmlSignature };
 };
 
 const sendEmail = async ({
@@ -186,9 +107,7 @@ const sendEmail = async ({
   linkedin,
   resumeLink,
   github,
-  leetcode,
   attachments = [],
-  attachedResumeName = "",
 }) => {
   if (!to) {
     throw new Error("Recipient email address is required");
@@ -202,43 +121,35 @@ const sendEmail = async ({
     throw new Error("Email body content is required");
   }
 
-  const { textFooter, htmlFooter } = buildRegardsFooter({
+  const { textSignature, htmlSignature } = buildSignature({
     senderName,
     linkedin,
-    resumeLink,
     github,
-    leetcode,
-    attachedResumeName,
+    resumeLink,
+    hasAttachment: attachments.length > 0,
   });
 
-  const rawBody = (body || "").trim();
   // Prevent duplicate sign-offs if the body already has a regards/sign-off ending
-  const sanitizedBody = stripTrailingSignOff(rawBody).trim();
-
-  const fullText = sanitizedBody + "\n" + textFooter;
+  const sanitizedBody = stripTrailingSignOff(String(body).replace(/\r\n/g, "\n").trim()).trim();
 
   const paragraphsHtml = sanitizedBody
     .split(/\n{2,}/)
     .filter((paragraph) => paragraph.trim())
-    .map(
-      (paragraph) =>
-        `<p style="margin: 0 0 14px 0; font-size: 14px; line-height: 1.6; color: #24292f;">${escapeHtml(paragraph).replace(/\n/g, "<br/>")}</p>`,
-    )
+    .map((paragraph) => `<p style="margin: 0 0 12px 0;">${escapeHtml(paragraph.trim()).replace(/\n/g, "<br>")}</p>`)
     .join("\n");
 
-  const htmlContent = `
-<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.6; color: #24292f; max-width: 650px;">
+  const htmlContent = `<div style="font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.5; color: #222222;">
 ${paragraphsHtml}
-${htmlFooter}
+${htmlSignature}
 </div>`;
 
   const mailOptions = {
     from: process.env.SMTP_FROM || process.env.SMTP_USER,
     to,
     subject,
-    text: fullText,
+    text: `${sanitizedBody}\n\n${textSignature}`,
     html: htmlContent,
-    attachments: attachments || [],
+    attachments,
   };
 
   const transporter = createTransporter();

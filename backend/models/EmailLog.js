@@ -11,6 +11,11 @@ const emailLogSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    recipientRole: {
+      type: String,
+      trim: true,
+      default: "",
+    },
     jobRequirement: {
       type: String,
       trim: true,

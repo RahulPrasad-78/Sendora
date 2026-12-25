@@ -6,10 +6,22 @@ const {
   compileLatexToPdf,
   readBaseCls,
   readAllReadmes,
+  decodeUploadedPdf,
 } = require("../services/resumeService");
 
 // In-memory fallback if MongoDB is not connected
 let memoryResumeStore = [];
+
+// A resume from MongoDB, or from the in-memory store when it was saved while the DB was down
+const findStoredResume = async (id) => {
+  const inMemory = memoryResumeStore.find((r) => r._id === id);
+  if (inMemory) return inMemory;
+  try {
+    return await TailoredResume.findById(id);
+  } catch {
+    return null;
+  }
+};
 
 const MAX_JOB_DESCRIPTION_CHARS = 10000;
 
@@ -48,12 +60,14 @@ const generateResume = async (req, res) => {
     const isOwner = isOwnerAuthorized(req);
 
     let savedRecord = null;
+    let savedInMemory = false;
     if (isOwner) {
       // Authenticated Owner: Persist to MongoDB permanently
       try {
         savedRecord = await TailoredResume.create(payload);
       } catch (dbErr) {
         console.warn("MongoDB write warning, using memory store for resume:", dbErr.message);
+        savedInMemory = true;
         savedRecord = {
           _id: "mem_resume_" + Date.now(),
           ...payload,
@@ -76,9 +90,11 @@ const generateResume = async (req, res) => {
     return res.status(201).json({
       message: tailoredData.aiErrorMessage 
         ? tailoredData.aiErrorMessage 
-        : isOwner 
-          ? "Tailored resume generated and saved to MongoDB!" 
-          : "Tailored resume generated in Viewer Mode (PDF preview ready; not saved to MongoDB database).",
+        : !isOwner
+          ? "Tailored resume generated in Viewer Mode (PDF preview ready; not saved to MongoDB database)."
+          : savedInMemory
+            ? "Tailored resume generated, but MongoDB is unavailable, so it is kept only until the server restarts."
+            : "Tailored resume generated and saved to MongoDB!",
       data: savedRecord,
       isOwner,
       isQuotaExceeded: Boolean(tailoredData.isQuotaExceeded),
@@ -206,6 +222,20 @@ const updateAndRecompileResume = async (req, res) => {
       return res.status(400).json({ message: "latexContent is required to recompile resume." });
     }
 
+    // Find existing resume (or create if draft without ID)
+    let resume = null;
+    if (id && id !== "draft") {
+      try {
+        resume = await TailoredResume.findById(id);
+      } catch {
+        resume = memoryResumeStore.find((r) => r._id === id);
+      }
+    }
+
+    if (resume && resume.source === "upload") {
+      return res.status(400).json({ message: "This resume is an uploaded PDF and has no LaTeX source to recompile." });
+    }
+
     // 1. Fetch active .cls definition and project readmes
     const baseCls = await readBaseCls();
     const readmes = await readAllReadmes();
@@ -220,17 +250,11 @@ const updateAndRecompileResume = async (req, res) => {
       }
     } catch (compileErr) {
       console.warn("XeLaTeX recompile notice:", compileErr.message);
-      compileNotice = "LaTeX code saved successfully! (Direct PDF export is active when running locally with XeLaTeX/MiKTeX)";
-    }
-
-    // 3. Find existing resume (or create if draft without ID)
-    let resume = null;
-    if (id && id !== "draft") {
-      try {
-        resume = await TailoredResume.findById(id);
-      } catch {
-        resume = memoryResumeStore.find((r) => r._id === id);
+      if (compileErr.code !== "XELATEX_MISSING") {
+        // Nothing is saved, so the last version that compiled (and its PDF) stays intact
+        return res.status(422).json({ message: compileErr.message, compileError: compileErr.message });
       }
+      compileNotice = "XeLaTeX is not installed on this server, so the LaTeX was saved without a PDF. Download the .tex file to compile it locally or in Overleaf.";
     }
 
     // Dynamically match projects from readmes
@@ -288,8 +312,9 @@ const updateAndRecompileResume = async (req, res) => {
       }
     }
 
+    const savedToDb = resume && typeof resume.save === "function";
     return res.status(200).json({
-      message: compileNotice || "Resume recompiled with XeLaTeX and updated in MongoDB!",
+      message: compileNotice || (savedToDb ? "Resume recompiled with XeLaTeX and saved to MongoDB." : "Resume recompiled with XeLaTeX (MongoDB is unavailable, so it is kept only until the server restarts)."),
       data: resume,
     });
   } catch (error) {
@@ -301,7 +326,51 @@ const updateAndRecompileResume = async (req, res) => {
   }
 };
 
+/**
+ * POST /api/resumes/upload
+ * Saves a resume PDF uploaded from the user's computer so it can be reused as an attachment.
+ */
+const uploadResumePdf = async (req, res) => {
+  try {
+    const { pdfBase64, pdfFileName, title } = req.body || {};
+    let decoded;
+    try {
+      decoded = decodeUploadedPdf(pdfBase64, pdfFileName);
+    } catch (validationErr) {
+      return res.status(validationErr.status || 400).json({ message: validationErr.message });
+    }
+
+    const payload = {
+      title: (title && String(title).trim().slice(0, 120)) || decoded.fileName.replace(/\.pdf$/i, ""),
+      jobDescription: "Uploaded PDF resume",
+      targetRole: "Uploaded Resume",
+      latexContent: "",
+      source: "upload",
+      pdfBase64: decoded.buffer.toString("base64"),
+      pdfFileName: decoded.fileName,
+      summary: "Resume PDF uploaded manually.",
+    };
+
+    let saved;
+    try {
+      saved = await TailoredResume.create(payload);
+    } catch (dbErr) {
+      console.warn("MongoDB write warning, uploaded resume kept for this session only:", dbErr.message);
+      return res.status(503).json({
+        message: "Could not save the PDF to MongoDB (database unavailable). It will still be attached to this email, but won't be saved for later.",
+      });
+    }
+
+    const { pdfBase64: _omit, ...data } = saved.toObject();
+    return res.status(201).json({ message: `Uploaded "${saved.title}" and saved it to MongoDB.`, data });
+  } catch (error) {
+    return res.status(500).json({ message: "Failed to upload resume: " + error.message });
+  }
+};
+
 module.exports = {
+  findStoredResume,
+  uploadResumePdf,
   generateResume,
   getResumes,
   getResumeById,

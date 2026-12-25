@@ -5,7 +5,6 @@ const { execFile } = require("child_process");
 const { promisify } = require("util");
 
 const execFileAsync = promisify(execFile);
-const { GoogleGenerativeAI } = require("@google/generative-ai");
 
 const os = require("os");
 
@@ -38,7 +37,7 @@ for (const p of possibleMiktexPaths) {
 }
 
 const mongoose = require("mongoose");
-const { GEMINI_MODEL } = require("./aiService");
+const { generateWithFallback } = require("./aiService");
 const ProjectReadme = require("../models/ProjectReadme");
 const MasterResume = require("../models/MasterResume");
 const { DEFAULT_MASTER_LATEX, DEFAULT_CLS_CONTENT, DEFAULT_PROJECT_SEEDS } = require("./defaultTemplates");
@@ -249,21 +248,20 @@ ${baseResumeLatex}
 Now tailor this resume specifically for the job description above with EXACTLY ${countText}. Output ONLY raw compilable LaTeX starting with \\documentclass and ending with \\end{document}.`;
 
   try {
-    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    const model = genAI.getGenerativeModel({
-      model: GEMINI_MODEL,
-      systemInstruction: buildSystemInstruction(countNum),
-      generationConfig: {
-        temperature: 0.3,
-        topP: 0.8,
-        topK: 40,
-        maxOutputTokens: 8192,
+    const result = await generateWithFallback(
+      {
+        systemInstruction: buildSystemInstruction(countNum),
+        generationConfig: {
+          temperature: 0.3,
+          topP: 0.8,
+          topK: 40,
+          // A full LaTeX resume plus the thinking budget of thinking models
+          maxOutputTokens: 16384,
+        },
       },
-    });
-
-    const result = await model.generateContent({
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-    });
+      { contents: [{ role: "user", parts: [{ text: prompt }] }] },
+      { timeoutMs: 120000 },
+    );
 
     let text = result.response.text();
     text = text.replace(/^```(?:latex|tex)?\s*\n?/i, "");
@@ -324,9 +322,15 @@ function releaseCompileSlot() {
  * Compiles a LaTeX string to a PDF buffer using XeLaTeX.
  * Dynamically provides the .cls definition from MongoDB, override, disk, or default template.
  */
+// Error codes: XELATEX_MISSING (no compiler on this server), LATEX_FORBIDDEN, LATEX_COMPILE_FAILED
+const compileError = (message, code) => Object.assign(new Error(message), { code });
+
 async function compileLatexToPdf(latexContent, clsContentOverride) {
   if (FORBIDDEN_LATEX.test(latexContent)) {
-    throw new Error("LaTeX contains disallowed commands (file access or low-level primitives).");
+    throw compileError("LaTeX contains disallowed commands (file access or low-level primitives).", "LATEX_FORBIDDEN");
+  }
+  if (!(await isXelatexInstalled())) {
+    throw compileError("xelatex is not installed on this server.", "XELATEX_MISSING");
   }
   await acquireCompileSlot();
   try {
@@ -365,9 +369,6 @@ async function runXelatex(latexContent, clsContentOverride) {
   fs.writeFileSync(texPath, latexContent, "utf-8");
 
   try {
-    if (!(await isXelatexInstalled())) {
-      throw new Error("xelatex is not installed on this server.");
-    }
     // openin_any/openout_any=p (set in env below) restrict TeX file access to the working dir.
     const args = ["-interaction=nonstopmode", "-no-shell-escape", `-output-directory=${jobDir}`, texPath];
     // --enable-installer is MiKTeX-only (Windows). On TeX Live (Linux/Docker), it causes errors.
@@ -405,7 +406,7 @@ async function runXelatex(latexContent, clsContentOverride) {
     }
 
     cleanupJobDir(jobDir);
-    throw new Error(`XeLaTeX compilation failed: ${logSnippet}`);
+    throw compileError(`XeLaTeX compilation failed: ${logSnippet}`, "LATEX_COMPILE_FAILED");
   }
 }
 
@@ -432,7 +433,7 @@ function extractResumeMeta(jobDescription, latexContent, knownReadmes = {}) {
   } else {
     // Fall back to regex patterns in full text
     const roleMatch = jd.match(
-      /(?:looking for|role|position|title|seeking an?|hiring an?)\s+([A-Za-z0-9\s/+#.-]{3,30})(?:\s+at|\s+to|\s+with|\n|\.)/i
+      /(?:looking for|role|position|title|seeking|hiring|\bas)\s+(?:an?\s+)?(?:experienced\s+)?([A-Za-z0-9\s/+#.-]{3,30}?)(?:\s+(?:at|to|with|in|for)\b|\n|\.(?:\s|$))/i
     );
     if (roleMatch && roleMatch[1] && /(developer|engineer|manager|lead|analyst)/i.test(roleMatch[1])) {
       targetRole = roleMatch[1].trim();
@@ -443,10 +444,13 @@ function extractResumeMeta(jobDescription, latexContent, knownReadmes = {}) {
   targetRole = targetRole.replace(/[^a-zA-Z0-9\s+#./&-]/g, "").trim().substring(0, 40);
   if (!targetRole) targetRole = "Software Engineer";
 
-  const companyMatch = jd.match(
-    /(?:at|with|join)\s+([A-Z][A-Za-z0-9&.-]+(?:\s+[A-Z][A-Za-z0-9&.-]+)?)/
-  );
-  if (companyMatch && companyMatch[1]) {
+  // An explicit "Company: X" line wins; otherwise "at X" / "join X". ("with X" is skipped: in a JD it
+  // is nearly always a technology, e.g. "experience with Node.js".)
+  const companyLine = jd.match(/^\s*(?:company|organi[sz]ation|employer)\s*[:-]\s*(.{2,60})$/im);
+  const companyMatch = jd.match(/\b(?:at|[Jj]oin)\s+([A-Z][A-Za-z0-9&-]*(?:\.[A-Za-z0-9]+)*(?:\s+[A-Z][A-Za-z0-9&-]*)?)/);
+  if (companyLine) {
+    company = companyLine[1].replace(/\s*\(.*\)\s*$/, "").trim();
+  } else if (companyMatch && companyMatch[1]) {
     company = companyMatch[1].trim();
   }
 
@@ -531,12 +535,9 @@ async function buildTailoredResume({ jobDescription, projectCount = 2 }) {
   const baseCls = await readBaseCls();
   const readmes = await readAllReadmes();
 
-  const { latex: tailoredLatex, isQuotaExceeded, aiErrorMessage } = await generateTailoredLatex(
-    jobDescription,
-    readmes,
-    baseResume,
-    numProjects
-  );
+  const generated = await generateTailoredLatex(jobDescription, readmes, baseResume, numProjects);
+  const { isQuotaExceeded, aiErrorMessage } = generated;
+  let tailoredLatex = generated.latex;
 
   let pdfBuffer = null;
   let pdfBase64 = null;
@@ -548,7 +549,22 @@ async function buildTailoredResume({ jobDescription, projectCount = 2 }) {
     pdfBase64 = pdfBuffer.toString("base64");
   } catch (compileErr) {
     console.warn("XeLaTeX compilation notice:", compileErr.message);
-    compileNotice = "Tailored LaTeX code generated! (Direct PDF compilation is active when running locally with XeLaTeX/MiKTeX)";
+    if (compileErr.code === "XELATEX_MISSING") {
+      compileNotice = "XeLaTeX is not installed on this server, so only the tailored LaTeX source was generated. Download the .tex file and compile it locally or in Overleaf.";
+    } else if (tailoredLatex !== baseResume) {
+      // The AI broke the LaTeX; the master resume still gives the user a PDF to send
+      try {
+        const compiled = await compileLatexToPdf(baseResume, baseCls);
+        pdfBuffer = compiled.pdfBuffer;
+        pdfBase64 = pdfBuffer.toString("base64");
+        tailoredLatex = baseResume;
+        compileNotice = `The AI-tailored LaTeX did not compile, so your master resume was used instead. (${compileErr.message.split("\n")[0]})`;
+      } catch (baseErr) {
+        compileNotice = `Neither the tailored LaTeX nor your master resume compiled, so no PDF was produced: ${baseErr.message.split("\n")[0]}`;
+      }
+    } else {
+      compileNotice = `Your master resume LaTeX did not compile, so no PDF was produced: ${compileErr.message.split("\n")[0]}. Fix it in the Knowledge Base tab.`;
+    }
   }
 
   const meta = extractResumeMeta(jobDescription, tailoredLatex, readmes);
@@ -559,12 +575,43 @@ async function buildTailoredResume({ jobDescription, projectCount = 2 }) {
     pdfBase64,
     projectCount: numProjects,
     isQuotaExceeded: Boolean(isQuotaExceeded),
-    aiErrorMessage: aiErrorMessage || compileNotice || null,
+    aiErrorMessage: [aiErrorMessage, compileNotice].filter(Boolean).join(" ") || null,
     ...meta,
   };
 }
 
+const MAX_UPLOADED_PDF_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Decodes and validates a user-uploaded resume PDF sent as base64 (optionally a data: URL).
+ * Throws an Error with status 400 when it is not a PDF or is too large.
+ */
+function decodeUploadedPdf(pdfBase64, pdfFileName) {
+  const invalid = (message) => Object.assign(new Error(message), { status: 400 });
+  const raw = String(pdfBase64 || "").replace(/^data:application\/pdf;base64,/, "");
+  const buffer = Buffer.from(raw, "base64");
+
+  if (buffer.length === 0) throw invalid("The uploaded resume is empty.");
+  if (buffer.length > MAX_UPLOADED_PDF_BYTES) {
+    throw invalid(`The uploaded resume is ${Math.round(buffer.length / 1024)}KB; the limit is 5MB.`);
+  }
+  if (buffer.subarray(0, 5).toString("latin1") !== "%PDF-") {
+    throw invalid("The uploaded file is not a valid PDF.");
+  }
+
+  // Keep the user's file name, minus path parts and characters mail clients choke on
+  const baseName = String(pdfFileName || "Resume.pdf")
+    .split(/[\\/]/)
+    .pop()
+    .replace(/[^\p{L}\p{M}\p{N} ._()-]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const fileName = /\.pdf$/i.test(baseName) ? baseName : `${baseName || "Resume"}.pdf`;
+  return { buffer, fileName };
+}
+
 module.exports = {
+  decodeUploadedPdf,
   readBaseCls,
   readAllReadmes,
   getKnowledgeBaseStatus,
