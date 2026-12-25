@@ -78,6 +78,15 @@ const RECIPIENT_ROLE_GROUPS = [
 ];
 
 const PROFILE_STORAGE_KEY = "sendora_sender_profile";
+const DEFAULT_RESUME_STORAGE_KEY = "sendora_default_resume";
+
+// Resume preselected on page load: the one last picked or uploaded, else the newest uploaded PDF
+// (the owner's own resume), else the newest resume.
+const pickDefaultResume = (list) => {
+  const rememberedId = localStorage.getItem(DEFAULT_RESUME_STORAGE_KEY);
+  return list.find((r) => r._id === rememberedId) || list.find((r) => r.source === "upload") || list[0];
+};
+
 const DEFAULT_PROFILE = {
   senderName: "Rahul Prasad",
   linkedin: "https://www.linkedin.com/in/rahul-prasad-/",
@@ -198,7 +207,7 @@ export default function App() {
     }
   };
 
-  // Fetch Saved Resumes from MongoDB. autoSelect (used on page load / login) preselects the newest
+  // Fetch Saved Resumes from MongoDB. autoSelect (used on page load / login) preselects the default
   // resume; refreshes after an upload or build leave the user's current choice alone.
   const fetchSavedResumes = async (token = ownerToken, { autoSelect = false } = {}) => {
     if (!token) {
@@ -212,7 +221,7 @@ export default function App() {
         const list = Array.isArray(data) ? data : [];
         setSavedResumes(list);
         if (autoSelect && list.length > 0 && !selectedResumeId) {
-          setSelectedResumeId(list[0]._id);
+          setSelectedResumeId(pickDefaultResume(list)._id);
           setResumeMode("existing"); // Auto-select existing to save time!
         }
       }
@@ -400,7 +409,10 @@ export default function App() {
       setUploadedResume(upload);
 
       if (!isOwner) {
-        setStatusMessage({ type: "success", text: `📎 "${file.name}" is ready to attach.` });
+        setStatusMessage({
+          type: "success",
+          text: `📎 "${file.name}" is ready to attach. Unlock Owner Mode to save it to MongoDB for next time.`,
+        });
         return;
       }
 
@@ -412,8 +424,12 @@ export default function App() {
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.data) {
         setUploadedResume({ ...upload, _id: data.data._id });
+        localStorage.setItem(DEFAULT_RESUME_STORAGE_KEY, data.data._id);
         fetchSavedResumes();
-        setStatusMessage({ type: "success", text: `📎 "${file.name}" will be attached and is saved to your resume library.` });
+        setStatusMessage({
+          type: "success",
+          text: `📎 "${file.name}" will be attached and is saved to your resume library. It'll be preselected next time.`,
+        });
       } else {
         setStatusMessage({
           type: "warning",
@@ -1001,7 +1017,10 @@ export default function App() {
                                   className="form-select"
                                   style={{ flex: 1, minWidth: "220px" }}
                                   value={selectedResumeId}
-                                  onChange={(e) => setSelectedResumeId(e.target.value)}
+                                  onChange={(e) => {
+                                    setSelectedResumeId(e.target.value);
+                                    localStorage.setItem(DEFAULT_RESUME_STORAGE_KEY, e.target.value);
+                                  }}
                                 >
                                   {!selectedResumeId && <option value="">Choose a resume...</option>}
                                   {savedResumes.map((r) => (
@@ -1024,6 +1043,9 @@ export default function App() {
                                   </a>
                                 )}
                               </div>
+                              <p style={{ fontSize: "0.76rem", color: "var(--text-subtle)", marginTop: "6px" }}>
+                                Your pick is remembered and preselected next time.
+                              </p>
                             </div>
                           )}
                         </div>

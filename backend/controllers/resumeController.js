@@ -113,11 +113,13 @@ const getResumes = async (_req, res) => {
   try {
     let resumes = [];
     try {
-      // Exclude heavy pdfBase64 from listing for fast responses
-      resumes = await TailoredResume.find()
-        .select("-pdfBase64")
-        .sort({ createdAt: -1 })
-        .limit(50);
+      // Exclude heavy pdfBase64 from listing for fast responses. Uploaded PDFs are always listed so
+      // the owner's own resume never drops off behind the 50 newest generated ones.
+      const [uploads, generated] = await Promise.all([
+        TailoredResume.find({ source: "upload" }).select("-pdfBase64").sort({ createdAt: -1 }),
+        TailoredResume.find({ source: { $ne: "upload" } }).select("-pdfBase64").sort({ createdAt: -1 }).limit(50),
+      ]);
+      resumes = [...uploads, ...generated].sort((a, b) => b.createdAt - a.createdAt);
     } catch {
       resumes = memoryResumeStore.map(({ pdfBase64: _pdfBase64, ...rest }) => rest);
     }
