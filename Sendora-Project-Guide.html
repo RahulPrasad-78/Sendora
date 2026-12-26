@@ -97,7 +97,7 @@
   <div class="card"><b>🧠 Knowledge base</b><br/>The place where you store the facts the AI uses: your project descriptions and your master resume. Better facts in → better resumes out.</div>
   <div class="card"><b>📥 Email categorizer</b><br/>Reads an incoming email and labels it (interview invite, rejection, spam…), with a priority and a suggested reply. The backend is ready; the screen in the UI says "Coming Soon".</div>
 </div>
-<div class="card tip"><b class="t">Two kinds of visitors.</b> Because this is a portfolio project, <i>anyone</i> can open the site and try the AI features (Viewer / guest mode), but only the <b>owner</b> (who knows a secret passcode) can send real emails or change saved data. See <a href="#owner" style="color:var(--accent)">section 9</a>.</div>
+<div class="card tip"><b class="t">Two kinds of visitors.</b> Because this is a portfolio project, <i>anyone</i> can open the site and try the AI email drafts (Viewer / guest mode), but only the <b>owner</b> (who knows a secret passcode) can see or generate resumes, send real emails or change saved data. See <a href="#owner" style="color:var(--accent)">section 9</a>.</div>
 
 <!-- ============================================================ -->
 <h2 class="sec" id="concepts">2. Concepts you need first</h2>
@@ -202,13 +202,18 @@
     ├── vite.config.js        Dev server on :3000 + proxy /api → backend :7000
     ├── vercel.json           Vercel hosting rules
     ├── .env.example          VITE_API_URL (where the backend lives)
+    ├── api/send-mail.js      Vercel function that sends email for the backend
+    ├── public/sendora-overview.html   Full technical details, linked from the About page
     └── src/
         ├── main.jsx          Starts React
         ├── api.js            One constant: the backend base URL
+        ├── resumeUtils.js    Shared helpers for uploading and opening resume PDFs
         ├── App.jsx           Main screen: tabs, owner login, Outreach tab, logs table
         ├── index.css         All styling
         └── components/
+            ├── AboutPage.jsx            "About" tab, also at /about
             ├── ResumeBuilder.jsx        "Resume Builder" tab
+            ├── ResumeDetailsModal.jsx   Form: upload a resume PDF, edit its details
             └── KnowledgeBaseManager.jsx "Knowledge Base" tab</code></pre>
 
 <h3>The routes → controllers → services pattern</h3>
@@ -284,7 +289,7 @@
 <h3>6.6 Email sending – <code>services/emailService.js</code></h3>
 <ul>
   <li>Keeps <b>one</b> reusable SMTP connection (with timeouts so it fails fast instead of hanging).</li>
-  <li>Removes any "Best regards" the AI added at the end, then appends a clean signature (name, LinkedIn, GitHub, LeetCode, resume link). All user text is HTML-escaped and only <code>http(s)</code> links are allowed in the signature.</li>
+  <li>Removes any "Best regards" the AI added at the end, then appends a clean signature (name, LinkedIn, GitHub, resume link). All user text is HTML-escaped and only <code>http(s)</code> links are allowed in the signature.</li>
   <li>Sends both a plain-text and an HTML version, with the PDF attached when provided.</li>
 </ul>
 
@@ -292,7 +297,7 @@
 <table>
   <tr><th>Controller</th><th>What it does</th></tr>
   <tr><td><code>emailController</code></td><td>Generate an AI email draft; send an email (optionally attaching an existing resume, a just-generated one, or building one on the fly); save every attempt (success or fail) in <code>EmailLog</code>; list logs.</td></tr>
-  <tr><td><code>resumeController</code></td><td>Generate a tailored resume (owners: saved to DB; guests: returned as a preview only); recompile edited LaTeX; list, fetch, download PDF, delete; report tool status (is XeLaTeX installed? is the API key set?).</td></tr>
+  <tr><td><code>resumeController</code></td><td>Generate a tailored resume and save it; save an uploaded PDF with its details (role, company, skills, projects, summary, job description); edit those details; recompile edited LaTeX; list, fetch, download PDF, delete; report tool status (is XeLaTeX installed? is the API key set?).</td></tr>
   <tr><td><code>knowledgeController</code></td><td>CRUD for project descriptions; import a README straight from a GitHub URL (tries <code>main</code> then <code>master</code>, auto-detects tech keywords); get/save/reset the master resume. Seeds default content on first use.</td></tr>
   <tr><td><code>categoryController</code></td><td>Categorize an incoming email with AI and save it; list/filter; change status (Unread/Read/Replied/Archived); delete; send a smart reply; regenerate a reply.</td></tr>
 </table>
@@ -313,7 +318,7 @@
 <ul>
   <li><b>State</b> (React's memory): which tab is active, the form fields, generated email, resume list, outreach logs, whether you are the owner, status banners.</li>
   <li><b>On page load</b> it checks <code>/api/health</code> (retrying for ~30 s because free hosting "sleeps"), then loads logs and saved resumes (owner only) and verifies any saved owner token.</li>
-  <li><b>Tabs:</b> Outreach, Resume Builder, Knowledge Base, Email Categorizer (Coming Soon).</li>
+  <li><b>Tabs:</b> Outreach, Resume Builder, Knowledge Base, Email Categorizer (Coming Soon), About. The About tab has its own address, <code>/about</code>, so you can link to it from your resume.</li>
   <li><b>Outreach tab:</b> fill job requirement + recruiter details → <i>Generate with AI</i> → edit the draft → choose a resume (existing / build new / none) → <i>Send</i>. Below it, a table of past emails.</li>
   <li><b>Owner modal:</b> asks for the passcode, stores the returned token in <code>localStorage</code>, and unlocks owner-only buttons. Locked buttons show a friendly "Viewer Mode" explanation instead of failing.</li>
 </ul>
@@ -418,7 +423,7 @@
 <h3>8.5 Generating a tailored resume</h3>
 <div class="flow">
   <div class="box fe">Paste job description, choose project count → "Generate"</div><div class="arrow">↓</div>
-  <div class="box be">POST /api/resumes/generate<small>public, rate limited, ≤ 10,000 chars</small></div><div class="arrow">↓</div>
+  <div class="box be">POST /api/resumes/generate<small>owner only, rate limited, ≤ 10,000 chars</small></div><div class="arrow">↓</div>
   <div class="box db">Collect master resume + .cls + project READMEs<small>MongoDB → disk → built-in defaults</small></div><div class="arrow">↓</div>
   <div class="box ai">Gemini picks best projects &amp; rewrites bullets (outputs LaTeX)</div><div class="arrow">↓</div>
   <div class="box dec">Valid LaTeX (\documentclass … \end{document})?</div>
@@ -435,11 +440,7 @@
     <div class="flow"><div class="arrow"><span>yes</span>↓</div><div class="box be">PDF → base64</div></div>
   </div>
   <div class="arrow">↓</div>
-  <div class="box dec">Is the requester the owner?</div>
-  <div class="branch">
-    <div class="flow"><div class="arrow"><span>yes</span>↓</div><div class="box db">Saved in MongoDB (or memory if DB down)</div></div>
-    <div class="flow"><div class="arrow"><span>no (guest)</span>↓</div><div class="box be">Returned as a temporary "preview_" – nothing saved</div></div>
-  </div>
+  <div class="box db">Saved in MongoDB (or memory if DB down)</div>
   <div class="arrow">↓</div>
   <div class="box fe">UI shows LaTeX + PDF preview</div>
 </div>
@@ -469,8 +470,9 @@
 <table>
   <tr><th>Action</th><th>Viewer / guest</th><th>Owner</th></tr>
   <tr><td>Generate AI email draft</td><td>✅ (rate limited)</td><td>✅</td></tr>
-  <tr><td>Generate tailored resume + PDF</td><td>✅ preview only, not saved</td><td>✅ saved to DB</td></tr>
-  <tr><td>Browse projects &amp; master resume</td><td>✅ read</td><td>✅ read/write</td></tr>
+  <tr><td>Generate a tailored resume, or upload your own PDF</td><td>❌</td><td>✅ saved to DB</td></tr>
+  <tr><td>Browse projects</td><td>✅ read</td><td>✅ read/write</td></tr>
+  <tr><td>See the master resume</td><td>❌</td><td>✅ read/write</td></tr>
   <tr><td>Send a real email</td><td>❌</td><td>✅</td></tr>
   <tr><td>See email logs and saved resumes list</td><td>❌</td><td>✅</td></tr>
   <tr><td>Create / edit / delete projects, edit master resume</td><td>❌</td><td>✅</td></tr>
@@ -489,19 +491,19 @@
   <tr><td><code>POST /emails/generate</code></td><td><span class="badge pub">public</span> <span class="badge tag">limited</span></td><td>AI email draft</td></tr>
   <tr><td><code>POST /emails/send</code></td><td><span class="badge own">owner</span></td><td>Send email (+ optional resume)</td></tr>
   <tr><td><code>GET /emails</code></td><td><span class="badge own">owner</span></td><td>Last 50 outreach logs</td></tr>
-  <tr><td><code>POST /emails</code></td><td><span class="badge own">owner</span></td><td>Manually add a log</td></tr>
-  <tr><td><code>POST /resumes/generate</code></td><td><span class="badge pub">public</span> <span class="badge tag">limited</span></td><td>Tailor resume + build PDF</td></tr>
+  <tr><td><code>POST /resumes/generate</code></td><td><span class="badge own">owner</span> <span class="badge tag">limited</span></td><td>Tailor resume + build PDF</td></tr>
   <tr><td><code>GET /resumes/status</code></td><td><span class="badge pub">public</span></td><td>Is XeLaTeX / the API key available?</td></tr>
   <tr><td><code>GET /resumes</code></td><td><span class="badge own">owner</span></td><td>List saved resumes (no PDFs)</td></tr>
-  <tr><td><code>GET /resumes/:id</code>, <code>GET /resumes/:id/pdf</code></td><td><span class="badge pub">public</span></td><td>Fetch one resume / its PDF (needs the id)</td></tr>
-  <tr><td><code>POST /resumes/recompile</code>, <code>PUT /resumes/:id</code></td><td><span class="badge own">owner</span></td><td>Compile edited LaTeX, save</td></tr>
+  <tr><td><code>GET /resumes/:id</code>, <code>GET /resumes/:id/pdf</code></td><td><span class="badge own">owner</span></td><td>Fetch one resume / its PDF</td></tr>
+  <tr><td><code>POST /resumes/upload</code></td><td><span class="badge own">owner</span></td><td>Save your own PDF with its details</td></tr>
+  <tr><td><code>PATCH /resumes/:id/details</code></td><td><span class="badge own">owner</span></td><td>Edit a saved resume's details</td></tr>
+  <tr><td><code>PUT /resumes/:id</code></td><td><span class="badge own">owner</span></td><td>Compile edited LaTeX, save</td></tr>
   <tr><td><code>DELETE /resumes/:id</code></td><td><span class="badge own">owner</span></td><td>Delete a resume</td></tr>
   <tr><td><code>GET /knowledge/projects</code></td><td><span class="badge pub">public</span></td><td>List projects</td></tr>
   <tr><td><code>POST /knowledge/projects</code>, <code>PUT/DELETE /knowledge/projects/:id</code></td><td><span class="badge own">owner</span></td><td>Create / update / delete a project</td></tr>
   <tr><td><code>POST /knowledge/projects/github-import</code></td><td><span class="badge own">owner</span></td><td>Import README from GitHub</td></tr>
-  <tr><td><code>GET /knowledge/master-resume</code></td><td><span class="badge pub">public</span></td><td>Get the master resume</td></tr>
+  <tr><td><code>GET /knowledge/master-resume</code></td><td><span class="badge own">owner</span></td><td>Get the master resume</td></tr>
   <tr><td><code>POST /knowledge/master-resume</code>, <code>POST /knowledge/master-resume/reset</code></td><td><span class="badge own">owner</span></td><td>Save / reset to the default</td></tr>
-  <tr><td><code>GET /knowledge/status</code></td><td><span class="badge pub">public</span></td><td>Knowledge base summary</td></tr>
   <tr><td><code>POST /categorize</code></td><td><span class="badge own">owner</span> <span class="badge tag">limited</span></td><td>AI-categorize an email and save it</td></tr>
   <tr><td><code>GET /categorize</code></td><td><span class="badge own">owner</span></td><td>List/filter categorized emails</td></tr>
   <tr><td><code>PATCH /categorize/:id/status</code>, <code>DELETE /categorize/:id</code></td><td><span class="badge own">owner</span></td><td>Change status / delete</td></tr>
@@ -554,6 +556,8 @@ Content-Type: application/json
   <tr><td><code>GEMINI_MODEL</code></td><td>Which Gemini model to call. Must be a real model ID or all AI calls fall back to templates</td></tr>
   <tr><td><code>SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS</code></td><td>Your mail account (for Gmail use an App Password)</td></tr>
   <tr><td><code>SMTP_FROM</code></td><td>The "From" address (defaults to SMTP_USER)</td></tr>
+  <tr><td><code>MAIL_RELAY_URL / MAIL_RELAY_SECRET</code></td><td>Send through the Vercel email function instead of SMTP (needed on Render's free plan). The secret must be the same in Vercel; the SMTP values then go in Vercel only</td></tr>
+  <tr><td><code>LATEX_TIMEOUT_MS</code></td><td>Time limit for one PDF compile (default 180000 = 3 minutes)</td></tr>
   <tr><td><code>USER_NAME</code></td><td>Your name used in signatures and replies</td></tr>
   <tr><td><code>OWNER_PASSCODE</code></td><td>Secret that unlocks Owner Mode. Without it, owner mode is disabled</td></tr>
   <tr><td><code>OWNER_TOKEN_SECRET</code></td><td>Optional separate key used to sign tokens (recommended)</td></tr>
@@ -597,8 +601,9 @@ npm run dev
 <!-- ============================================================ -->
 <h2 class="sec" id="deploy">15. Deployment</h2>
 <ol>
-  <li><b>Backend → Render</b> using <code>backend/Dockerfile</code>. The image is Node 20 on Debian with TeX Live (XeTeX + extra fonts), installs only production dependencies, runs as the <code>node</code> user, and has a health check on <code>/api/health</code>. Add all backend environment variables in Render's dashboard.</li>
+  <li><b>Backend → Render</b> using <code>backend/Dockerfile</code>. The image is Node 20 on Debian with TeX Live (XeTeX + extra fonts), installs only production dependencies, runs as the <code>node</code> user, and has a health check on <code>/api/health</code>. Add the backend environment variables in Render's dashboard, except the SMTP ones.</li>
   <li><b>Frontend → Vercel</b>. Set <code>VITE_API_URL</code> to your Render URL ending in <code>/api</code>. Add your Vercel URL to <code>CORS_ORIGIN</code> on Render.</li>
+  <li><b>Email → Vercel function</b> <code>frontend/api/send-mail.js</code>. Render's free plan blocks email ports, so the backend passes the finished email (with the PDF) to this function, which sends it through Gmail. Put the <code>SMTP_*</code> values and <code>MAIL_RELAY_SECRET</code> in Vercel, and <code>MAIL_RELAY_URL</code> plus the same secret on Render.</li>
   <li>Free Render servers <b>sleep</b> when idle; the first request can take 30–60 s. The frontend retries the health check to cope with this.</li>
 </ol>
 
@@ -606,7 +611,7 @@ npm run dev
 <h2 class="sec" id="gotchas">16. Known limits and gotchas</h2>
 <ul>
   <li>The <b>Email Categorizer</b> screen is not built yet &mdash; only its API exists.</li>
-  <li><code>GET /resumes/:id</code> and the PDF link are public if someone knows the (hard to guess) id, because the PDF opens as a plain browser link.</li>
+  <li>Uploaded PDFs are limited to 3MB, because the Vercel email function rejects requests over 4.5MB.</li>
   <li>In-memory fallback data disappears on restart.</li>
   <li>The owner token lives in <code>localStorage</code>; it expires after 12 hours.</li>
   <li>Rate limiting is per server instance (not shared across several servers).</li>

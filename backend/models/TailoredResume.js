@@ -8,9 +8,13 @@ const TailoredResumeSchema = new mongoose.Schema(
       trim: true,
       default: "Tailored Software Engineer Resume",
     },
+    // Optional for uploaded PDFs: the owner may not have a job description for them
     jobDescription: {
       type: String,
-      required: true,
+      required: function () {
+        return this.source !== "upload";
+      },
+      default: "",
     },
     targetRole: {
       type: String,

@@ -26,44 +26,6 @@ const getEmailLogs = async (req, res) => {
   }
 };
 
-const createEmailLog = async (req, res) => {
-  try {
-    const {
-      recruiterName,
-      recruiterEmail,
-      recipientRole,
-      jobRequirement,
-      subject,
-      body,
-      linkedin,
-      github,
-      resumeLink,
-      attachedResumeTitle,
-      attachedResumeId,
-      status,
-      error: errorMessage,
-    } = req.body;
-    const emailLog = await EmailLog.create({
-      recruiterName,
-      recruiterEmail,
-      recipientRole,
-      jobRequirement,
-      subject,
-      body,
-      linkedin,
-      github,
-      resumeLink,
-      attachedResumeTitle,
-      attachedResumeId,
-      status,
-      error: errorMessage,
-    });
-    res.status(201).json(emailLog);
-  } catch (error) {
-    res.status(400).json({ message: error.message });
-  }
-};
-
 const generateAIResponse = async (req, res) => {
   try {
     const { jobRequirement, recruiterName, recipientRole, attachResume } = req.body;
@@ -150,7 +112,7 @@ const resolveResumeAttachment = async ({ resumeMode, selectedResumeId, uploadedR
       return {
         attachment: { filename, content: Buffer.from(newResumeData.pdfBase64, "base64"), contentType: "application/pdf" },
         title: newResumeData.title || filename,
-        // Guest previews use ids like "preview_123" that are not Mongo ObjectIds
+        // Resumes kept in memory use ids like "mem_resume_123" that are not Mongo ObjectIds
         id: mongoose.isValidObjectId(newResumeData._id) ? newResumeData._id : null,
       };
     }
@@ -317,7 +279,6 @@ const sendRecruiterEmail = async (req, res) => {
 
 module.exports = {
   getEmailLogs,
-  createEmailLog,
   generateAIResponse,
   sendRecruiterEmail,
 };

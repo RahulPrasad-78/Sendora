@@ -1,5 +1,4 @@
 const TailoredResume = require("../models/TailoredResume");
-const { isOwnerAuthorized } = require("../middleware/authMiddleware");
 const {
   buildTailoredResume,
   getKnowledgeBaseStatus,
@@ -24,6 +23,42 @@ const findStoredResume = async (id) => {
 };
 
 const MAX_JOB_DESCRIPTION_CHARS = 10000;
+
+const TEXT_DETAIL_LIMITS = {
+  title: 120,
+  targetRole: 80,
+  company: 80,
+  summary: 1000,
+  jobDescription: MAX_JOB_DESCRIPTION_CHARS,
+};
+const LIST_DETAIL_LIMITS = {
+  keySkills: { items: 30, chars: 60 },
+  selectedProjects: { items: 10, chars: 120 },
+};
+
+/**
+ * Picks the descriptive fields the owner can type in for a resume, trimmed and size-limited.
+ * Fields missing from the request are left out, so a partial update never blanks the others.
+ * Lists accept an array or a comma-separated string and drop blanks and duplicates.
+ */
+const readResumeDetails = (body) => {
+  const details = {};
+  for (const [field, maxChars] of Object.entries(TEXT_DETAIL_LIMITS)) {
+    if (body[field] === undefined || body[field] === null) continue;
+    details[field] = String(body[field]).trim().slice(0, maxChars);
+  }
+  for (const [field, limit] of Object.entries(LIST_DETAIL_LIMITS)) {
+    if (body[field] === undefined || body[field] === null) continue;
+    const values = Array.isArray(body[field]) ? body[field] : String(body[field]).split(",");
+    const unique = new Map();
+    for (const value of values) {
+      const item = String(value ?? "").trim().slice(0, limit.chars);
+      if (item && !unique.has(item.toLowerCase())) unique.set(item.toLowerCase(), item);
+    }
+    details[field] = [...unique.values()].slice(0, limit.items);
+  }
+  return details;
+};
 
 const generateResume = async (req, res) => {
   try {
@@ -57,46 +92,29 @@ const generateResume = async (req, res) => {
       projectCount: tailoredData.projectCount || 2,
     };
 
-    const isOwner = isOwnerAuthorized(req);
-
     let savedRecord = null;
     let savedInMemory = false;
-    if (isOwner) {
-      // Authenticated Owner: Persist to MongoDB permanently
-      try {
-        savedRecord = await TailoredResume.create(payload);
-      } catch (dbErr) {
-        console.warn("MongoDB write warning, using memory store for resume:", dbErr.message);
-        savedInMemory = true;
-        savedRecord = {
-          _id: "mem_resume_" + Date.now(),
-          ...payload,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        };
-        memoryResumeStore.unshift(savedRecord);
-      }
-    } else {
-      // Guest / Recruiter mode: Return generated PDF & LaTeX without polluting MongoDB
+    try {
+      savedRecord = await TailoredResume.create(payload);
+    } catch (dbErr) {
+      console.warn("MongoDB write warning, using memory store for resume:", dbErr.message);
+      savedInMemory = true;
       savedRecord = {
-        _id: "preview_" + Date.now(),
+        _id: "mem_resume_" + Date.now(),
         ...payload,
         createdAt: new Date(),
         updatedAt: new Date(),
-        isGuestPreview: true,
       };
+      memoryResumeStore.unshift(savedRecord);
     }
 
     return res.status(201).json({
       message: tailoredData.aiErrorMessage 
         ? tailoredData.aiErrorMessage 
-        : !isOwner
-          ? "Tailored resume generated in Viewer Mode (PDF preview ready; not saved to MongoDB database)."
-          : savedInMemory
-            ? "Tailored resume generated, but MongoDB is unavailable, so it is kept only until the server restarts."
-            : "Tailored resume generated and saved to MongoDB!",
+        : savedInMemory
+          ? "Tailored resume generated, but MongoDB is unavailable, so it is kept only until the server restarts."
+          : "Tailored resume generated and saved to MongoDB!",
       data: savedRecord,
-      isOwner,
       isQuotaExceeded: Boolean(tailoredData.isQuotaExceeded),
       aiErrorMessage: tailoredData.aiErrorMessage || null,
     });
@@ -330,11 +348,12 @@ const updateAndRecompileResume = async (req, res) => {
 
 /**
  * POST /api/resumes/upload
- * Saves a resume PDF uploaded from the user's computer so it can be reused as an attachment.
+ * Saves a resume PDF uploaded from the user's computer so it can be reused as an attachment, along
+ * with any details the owner typed in (see readResumeDetails). The title defaults to the file name.
  */
 const uploadResumePdf = async (req, res) => {
   try {
-    const { pdfBase64, pdfFileName, title } = req.body || {};
+    const { pdfBase64, pdfFileName } = req.body || {};
     let decoded;
     try {
       decoded = decodeUploadedPdf(pdfBase64, pdfFileName);
@@ -342,15 +361,16 @@ const uploadResumePdf = async (req, res) => {
       return res.status(validationErr.status || 400).json({ message: validationErr.message });
     }
 
+    const details = readResumeDetails(req.body);
     const payload = {
-      title: (title && String(title).trim().slice(0, 120)) || decoded.fileName.replace(/\.pdf$/i, ""),
-      jobDescription: "Uploaded PDF resume",
-      targetRole: "Uploaded Resume",
+      targetRole: "",
+      ...details,
+      title: details.title || decoded.fileName.replace(/\.pdf$/i, "").slice(0, TEXT_DETAIL_LIMITS.title),
+      projectCount: (details.selectedProjects || []).length,
       latexContent: "",
       source: "upload",
       pdfBase64: decoded.buffer.toString("base64"),
       pdfFileName: decoded.fileName,
-      summary: "Resume PDF uploaded manually.",
     };
 
     let saved;
@@ -370,8 +390,45 @@ const uploadResumePdf = async (req, res) => {
   }
 };
 
+/**
+ * PATCH /api/resumes/:id/details
+ * Updates the descriptive fields of a saved resume (uploaded or generated). The PDF and LaTeX are untouched.
+ */
+const updateResumeDetails = async (req, res) => {
+  try {
+    const details = readResumeDetails(req.body || {});
+    if (Object.keys(details).length === 0) {
+      return res.status(400).json({ message: "No resume details were provided." });
+    }
+    if (details.title === "") {
+      return res.status(400).json({ message: "The resume needs a title." });
+    }
+
+    const resume = await findStoredResume(req.params.id);
+    if (!resume) {
+      return res.status(404).json({ message: "Resume not found" });
+    }
+
+    let saved = resume;
+    if (typeof resume.save === "function") {
+      resume.set(details);
+      await resume.save();
+      saved = resume.toObject();
+    } else {
+      Object.assign(resume, details);
+    }
+
+    const { pdfBase64: _omit, ...data } = saved;
+    return res.status(200).json({ message: `Saved the details of "${data.title}".`, data });
+  } catch (error) {
+    const status = error.name === "ValidationError" ? 400 : 500;
+    return res.status(status).json({ message: "Failed to save resume details: " + error.message });
+  }
+};
+
 module.exports = {
   findStoredResume,
+  updateResumeDetails,
   uploadResumePdf,
   generateResume,
   getResumes,

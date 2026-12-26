@@ -147,11 +147,11 @@ export default function KnowledgeBaseManager({
     }
   };
 
-  // Fetch Master Resume from MongoDB
+  // Fetch Master Resume from MongoDB (owner only: it holds personal contact details)
   const fetchMasterResume = async () => {
     setIsLoadingResume(true);
     try {
-      const res = await fetch(`${API}/knowledge/master-resume`);
+      const res = await fetch(`${API}/knowledge/master-resume`, { headers: { "x-owner-key": ownerToken } });
       if (res.ok) {
         const data = await res.json();
         if (data) setMasterResume(data);
@@ -165,8 +165,12 @@ export default function KnowledgeBaseManager({
 
   useEffect(() => {
     fetchProjects();
-    fetchMasterResume();
   }, []);
+
+  useEffect(() => {
+    if (isOwner) fetchMasterResume();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOwner]);
 
   // Handle Project Form Open (Create or Edit)
   const openNewProjectModal = () => {
@@ -398,7 +402,7 @@ export default function KnowledgeBaseManager({
       if (triggerRestrictedAlert) {
         triggerRestrictedAlert(
           "Save Master LaTeX Template to MongoDB",
-          "Updating the core LaTeX template or document class in MongoDB is restricted to the portfolio owner. Guests can view, test, and copy the LaTeX code."
+          "Updating the core LaTeX template or document class in MongoDB is restricted to the portfolio owner."
         );
       }
       return;
@@ -759,7 +763,11 @@ export default function KnowledgeBaseManager({
             </div>
           </div>
 
-          {isLoadingResume ? (
+          {!isOwner ? (
+            <p style={{ textAlign: "center", padding: "48px 20px", fontSize: "0.88rem", color: "var(--text-muted)" }}>
+              🔒 The master resume contains personal contact details, so it is only shown in Owner Mode.
+            </p>
+          ) : isLoadingResume ? (
             <div style={{ textAlign: "center", padding: "48px" }}>
               <Loader2 className="spin" size={28} style={{ color: "var(--accent-gold)", margin: "0 auto 10px" }} />
               <p style={{ fontSize: "0.82rem", color: "var(--text-muted)", fontFamily: "var(--font-code)" }}>

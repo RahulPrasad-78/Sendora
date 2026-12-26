@@ -38,10 +38,6 @@ const emailLogSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
-    leetcode: {
-      type: String,
-      trim: true,
-    },
     resumeLink: {
       type: String,
       trim: true,

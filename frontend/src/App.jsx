@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { API } from "./api";
+import { getPdfProblem, openResumePdf, readFileAsBase64, realValue } from "./resumeUtils";
 import {
   Send,
   Sparkles,
@@ -20,9 +21,11 @@ import {
   Database,
   BookOpen,
   Upload,
+  Info,
 } from "lucide-react";
 import ResumeBuilder from "./components/ResumeBuilder";
 import KnowledgeBaseManager from "./components/KnowledgeBaseManager";
+import AboutPage from "./components/AboutPage";
 
 // Recipient roles offered in the outreach form. The backend tailors the pitch to the role
 // (e.g. HR gets asked to forward/refer, a team lead sees technical detail first); `hint` tells the
@@ -103,19 +106,37 @@ const loadSavedProfile = () => {
   }
 };
 
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+// "Backend Engineer · Shopify", or "" when neither is known
+const describeResume = (resume) => [realValue(resume.targetRole), resume.company].filter(Boolean).join(" · ");
 
-const readFileAsBase64 = (file) =>
-  new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
-    reader.onerror = () => reject(new Error("Could not read the file."));
-    reader.readAsDataURL(file);
-  });
+// The About page has its own address (/about) so it can be linked from a resume or LinkedIn
+const tabFromPath = () => (window.location.pathname.replace(/\/+$/, "") === "/about" ? "about" : "outreach");
 
 export default function App() {
-  // Navigation State: 'outreach' (Send Mail) | 'resumes' (AI Resume Builder) | 'categorizer' (Email Triage)
-  const [activeTab, setActiveTab] = useState("outreach");
+  // Navigation State: 'outreach' (Send Mail) | 'resumes' (AI Resume Builder) | 'knowledge' | 'categorizer' (Email Triage) | 'about'
+  const [activeTab, setActiveTab] = useState(tabFromPath);
+
+  const openTab = (tab) => {
+    const path = tab === "about" ? "/about" : "/";
+    if (window.location.pathname !== path) {
+      // Remember the tab being left, so the browser's Back button returns to it
+      window.history.replaceState({ tab: activeTab }, "");
+      window.history.pushState({ tab }, "", path);
+    }
+    setActiveTab(tab);
+    setStatusMessage(null);
+    window.scrollTo(0, 0);
+  };
+
+  useEffect(() => {
+    const onPopState = (e) => setActiveTab(e.state?.tab || tabFromPath());
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    document.title = activeTab === "about" ? "About Sendora: how it works" : "Sendora — Cold Outreach & ATS Resume Engine";
+  }, [activeTab]);
 
   // --- OUTREACH STATE ---
   const [jobRequirement, setJobRequirement] = useState("");
@@ -176,7 +197,7 @@ export default function App() {
     setRestrictedModal({
       isOpen: true,
       featureName: featureName || "Owner-Only Feature",
-      description: description || "This action is restricted in Viewer Mode. Recruiters and guests can test all AI prompts and previews freely, while real dispatch and database updates remain securely locked for the portfolio owner.",
+      description: description || "This action is restricted in Viewer Mode. Recruiters and guests can try the AI email drafts, while resumes, real dispatch and database updates remain locked for the portfolio owner.",
     });
   };
 
@@ -342,6 +363,13 @@ export default function App() {
 
   // Build tailored resume immediately inside Outreach
   const handleBuildOutreachResumeNow = async () => {
+    if (!isOwner) {
+      triggerRestrictedAlert(
+        "Build Tailored Resume",
+        "Tailored resumes are built from the owner's real resume and contact details, so generating them is reserved for the owner."
+      );
+      return;
+    }
     if (!jobRequirement.trim()) {
       setStatusMessage({ type: "error", text: "Please paste the Job Requirement description first." });
       return;
@@ -353,7 +381,7 @@ export default function App() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(ownerToken ? { "x-owner-key": ownerToken } : {}),
+          "x-owner-key": ownerToken,
         },
         body: JSON.stringify({ jobDescription: jobRequirement }),
       });
@@ -388,12 +416,9 @@ export default function App() {
     e.target.value = "";
     if (!file) return;
 
-    if (file.type !== "application/pdf" && !/\.pdf$/i.test(file.name)) {
-      setStatusMessage({ type: "error", text: "Please choose a PDF file." });
-      return;
-    }
-    if (file.size > MAX_UPLOAD_BYTES) {
-      setStatusMessage({ type: "error", text: `That PDF is ${Math.round(file.size / 1024)}KB; the limit is 5MB.` });
+    const problem = getPdfProblem(file);
+    if (problem) {
+      setStatusMessage({ type: "error", text: problem });
       return;
     }
 
@@ -443,6 +468,14 @@ export default function App() {
     }
   };
 
+  const handleOpenPdf = async (id) => {
+    try {
+      await openResumePdf(id, ownerToken);
+    } catch (err) {
+      setStatusMessage({ type: "error", text: err.message });
+    }
+  };
+
   // Name of the PDF that will be attached, for the preview panel
   const attachmentLabel = !attachResume
     ? ""
@@ -456,16 +489,9 @@ export default function App() {
   const handleApplyResumeFromBuilder = (resume) => {
     setActiveTab("outreach");
     setAttachResume(true);
-    if (String(resume._id).startsWith("preview_")) {
-      // Viewer Mode previews aren't saved, so attach the PDF itself rather than a library entry
-      setResumeMode("new");
-      setGeneratedNewResume(resume);
-    } else {
-      setResumeMode("existing");
-      setSelectedResumeId(resume._id);
-    }
-    // Uploaded PDFs carry a placeholder instead of a real job description
-    if (!jobRequirement.trim() && resume.jobDescription && resume.source !== "upload") {
+    setResumeMode("existing");
+    setSelectedResumeId(resume._id);
+    if (!jobRequirement.trim() && realValue(resume.jobDescription)) {
       setJobRequirement(resume.jobDescription);
     }
     setStatusMessage({
@@ -624,10 +650,7 @@ export default function App() {
           <button
             type="button"
             className={`nav-tab ${activeTab === "outreach" ? "active" : ""}`}
-            onClick={() => {
-              setActiveTab("outreach");
-              setStatusMessage(null);
-            }}
+            onClick={() => openTab("outreach")}
           >
             <Send size={15} />
             <span>Send Mail &amp; Outreach</span>
@@ -635,10 +658,7 @@ export default function App() {
           <button
             type="button"
             className={`nav-tab ${activeTab === "resumes" ? "active" : ""}`}
-            onClick={() => {
-              setActiveTab("resumes");
-              setStatusMessage(null);
-            }}
+            onClick={() => openTab("resumes")}
           >
             <FileText size={15} />
             <span>AI Resume Builder</span>
@@ -646,10 +666,7 @@ export default function App() {
           <button
             type="button"
             className={`nav-tab ${activeTab === "knowledge" ? "active" : ""}`}
-            onClick={() => {
-              setActiveTab("knowledge");
-              setStatusMessage(null);
-            }}
+            onClick={() => openTab("knowledge")}
           >
             <Database size={15} />
             <span>Knowledge Base</span>
@@ -657,16 +674,21 @@ export default function App() {
           <button
             type="button"
             className={`nav-tab nav-tab-with-sub ${activeTab === "categorizer" ? "active" : ""}`}
-            onClick={() => {
-              setActiveTab("categorizer");
-              setStatusMessage(null);
-            }}
+            onClick={() => openTab("categorizer")}
           >
             <Inbox size={15} />
             <span className="tab-text-group">
               <span className="tab-main-label">Email Categorizer</span>
               <span className="tab-sub-badge">Coming Soon</span>
             </span>
+          </button>
+          <button
+            type="button"
+            className={`nav-tab ${activeTab === "about" ? "active" : ""}`}
+            onClick={() => openTab("about")}
+          >
+            <Info size={15} />
+            <span>About</span>
           </button>
         </div>
 
@@ -713,8 +735,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Backend Down Warning */}
-      {backendDown && (
+      {/* Backend Down Warning (the About page works without the backend) */}
+      {backendDown && activeTab !== "about" && (
         <div className="banner banner-error" style={{ justifyContent: "center", fontWeight: 600, fontSize: "0.95rem" }}>
           <AlertCircle size={20} />
           <span>
@@ -726,7 +748,7 @@ export default function App() {
       )}
 
       {/* Database Offline Warning: saves silently fall back to server memory */}
-      {!backendDown && dbStatus && dbStatus !== "connected" && (
+      {!backendDown && activeTab !== "about" && dbStatus && dbStatus !== "connected" && (
         <div className="banner banner-warning">
           <AlertCircle size={20} />
           <span>
@@ -925,7 +947,7 @@ export default function App() {
                       {resumeMode === "upload" && (
                         <div className="resume-mode-subpanel">
                           <p style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginBottom: "8px" }}>
-                            Attach a resume PDF from your computer (max 5MB). In Owner Mode it's also saved to MongoDB, so you can pick it under "Select Existing" next time.
+                            Attach a resume PDF from your computer (max 3MB). In Owner Mode it's also saved to MongoDB, so you can pick it under "Select Existing" next time. To add a role, skills and projects, upload it in the AI Resume Builder tab.
                           </p>
                           <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
                             <label
@@ -985,15 +1007,14 @@ export default function App() {
                             {generatedNewResume && (
                               <span style={{ fontSize: "0.8rem", color: "var(--accent-green)", fontWeight: "600", display: "flex", alignItems: "center", gap: "6px" }}>
                                 <CheckCircle2 size={15} /> Ready: "{generatedNewResume.title}"
-                                {generatedNewResume._id && !/^(mem_|preview_)/.test(generatedNewResume._id) && (
-                                  <a
-                                    href={`${API}/resumes/${generatedNewResume._id}/pdf`}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    style={{ color: "var(--text-main)", fontWeight: "700", textDecoration: "underline", marginLeft: "4px" }}
+                                {generatedNewResume._id && !generatedNewResume._id.startsWith("mem_") && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenPdf(generatedNewResume._id)}
+                                    style={{ background: "none", border: "none", padding: 0, font: "inherit", cursor: "pointer", color: "var(--text-main)", fontWeight: "700", textDecoration: "underline", marginLeft: "4px" }}
                                   >
                                     View PDF
-                                  </a>
+                                  </button>
                                 )}
                               </span>
                             )}
@@ -1025,22 +1046,19 @@ export default function App() {
                                   {!selectedResumeId && <option value="">Choose a resume...</option>}
                                   {savedResumes.map((r) => (
                                     <option key={r._id} value={r._id}>
-                                      {r.source === "upload"
-                                        ? `${r.title} (Uploaded PDF)`
-                                        : `${r.title} (${r.targetRole || "Software Engineer"}${r.company ? ` · ${r.company}` : ""})`}
+                                      {[r.title, describeResume(r), r.source === "upload" ? "Uploaded PDF" : ""].filter(Boolean).join(" | ")}
                                     </option>
                                   ))}
                                 </select>
                                 {selectedResumeId && (
-                                  <a
-                                    href={`${API}/resumes/${selectedResumeId}/pdf`}
-                                    target="_blank"
-                                    rel="noreferrer"
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenPdf(selectedResumeId)}
                                     className="btn-secondary"
-                                    style={{ textDecoration: "none", fontSize: "0.8rem", padding: "8px 12px", display: "inline-flex", alignItems: "center", gap: "6px" }}
+                                    style={{ fontSize: "0.8rem", padding: "8px 12px", display: "inline-flex", alignItems: "center", gap: "6px" }}
                                   >
                                     <Eye size={14} /> View PDF
-                                  </a>
+                                  </button>
                                 )}
                               </div>
                               <p style={{ fontSize: "0.76rem", color: "var(--text-subtle)", marginTop: "6px" }}>
@@ -1331,6 +1349,11 @@ export default function App() {
       )}
 
       {/* ========================================================================= */}
+      {/* TAB 4: ABOUT THE PROJECT                                                 */}
+      {/* ========================================================================= */}
+      {activeTab === "about" && <AboutPage onTryIt={() => openTab("outreach")} />}
+
+      {/* ========================================================================= */}
       {/* GLOBAL FOOTER WITH ABOUT & SYSTEM OVERVIEW LINK                          */}
       {/* ========================================================================= */}
       <footer className="app-footer">
@@ -1343,14 +1366,15 @@ export default function App() {
         </div>
         <div className="footer-right">
           <a
-            href="/sendora-overview.html"
-            target="_blank"
-            rel="noreferrer"
+            href="/about"
             className="about-artifact-link"
-            title="Read Complete Platform Architecture, Flowcharts & Deployment Guide"
+            onClick={(e) => {
+              e.preventDefault();
+              openTab("about");
+            }}
           >
             <BookOpen size={15} />
-            <span>About Project &amp; Architecture Flowcharts</span>
+            <span>About This Project</span>
           </a>
         </div>
       </footer>
@@ -1376,7 +1400,7 @@ export default function App() {
                 🔒 <strong>Restricted:</strong> {restrictedModal.featureName}
               </div>
               <p style={{ marginTop: "12px", fontSize: "0.85rem", color: "var(--text-subtle)" }}>
-                You are currently browsing the live deployment in <strong>Viewer Mode</strong>. Feel free to explore all AI prompts, generated resumes, and architecture diagrams!
+                You are currently browsing the live deployment in <strong>Viewer Mode</strong>. Feel free to try the AI email drafts and explore the projects and architecture diagrams!
               </p>
             </div>
             <div className="restricted-footer">
@@ -1388,11 +1412,13 @@ export default function App() {
                 Close
               </button>
               <a
-                href="/sendora-overview.html"
-                target="_blank"
-                rel="noreferrer"
+                href="/about"
                 className="restricted-about-btn"
-                onClick={() => setRestrictedModal({ isOpen: false, featureName: "", description: "" })}
+                onClick={(e) => {
+                  e.preventDefault();
+                  setRestrictedModal({ isOpen: false, featureName: "", description: "" });
+                  openTab("about");
+                }}
               >
                 <BookOpen size={16} />
                 <span>Learn How Sendora Works</span>

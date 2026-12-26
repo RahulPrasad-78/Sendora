@@ -10,7 +10,7 @@
 ![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)
 ![License](https://img.shields.io/badge/License-ISC-blue)
 
-**Sendora** is a full-stack AI-powered email automation platform with three integrated modules: personalized cold outreach, AI resume generation, and intelligent email triage — all in a single glassmorphism dark-mode UI.
+**Sendora** is a full-stack AI-powered email automation platform with three integrated modules: personalized cold outreach, AI resume generation, and intelligent email triage — all in a single dark-mode UI.
 
 </div>
 
@@ -83,7 +83,7 @@ Paste a job description, and Sendora's AI writes a targeted, personalized cold e
 2. **Paste the job description** — any format works.
 3. **Generate** — Google Gemini Flash reads the JD plus your master resume and project READMEs from the knowledge base and writes a short email pitched for that role (HR is asked to consider you or forward/refer your profile; a team lead sees your most relevant technical work first). Each draft is checked for clichés, placeholders, invented experience and length, and revised once if it fails the check.
 4. **Edit the preview** — tweak anything before sending.
-5. **Attach a resume** — build a new AI-tailored resume, pick one from your MongoDB library, or upload your own PDF (max 5MB; saved to the library in Owner Mode).
+5. **Attach a resume** — build a new AI-tailored resume, pick one from your MongoDB library, or upload your own PDF (max 3MB; saved to the library in Owner Mode).
 6. **Send** — dispatched via Nodemailer (Gmail SMTP, port 465 SSL) with a plain signature: `Best regards, <name>` and `LinkedIn | GitHub` links. A resume link is only added when no PDF is attached. Your signature details are editable in the app and remembered in the browser.
 7. **History log** — all sent emails (with recipient role and attached resume) are saved to MongoDB and shown in a live table.
 
@@ -200,12 +200,15 @@ Sendora/
 │   └── .env                         # Environment secrets (not committed)
 │
 ├── frontend/
+│   ├── api/send-mail.js             # Vercel function that sends email for the backend
 │   ├── src/
 │   │   ├── components/
+│   │   │   ├── AboutPage.jsx              # Project summary for visitors, at /about
 │   │   │   ├── ResumeBuilder.jsx          # AI Resume Builder UI & MongoDB library
+│   │   │   ├── ResumeDetailsModal.jsx     # Upload a resume PDF / edit its details
 │   │   │   └── KnowledgeBaseManager.jsx   # Dynamic Knowledge Base Studio & GitHub Importer
 │   │   ├── App.jsx                  # Main app — Outreach, Resume Builder, Knowledge Base, Categorizer
-│   │   ├── index.css                # Glassmorphism dark-mode design system
+│   │   ├── index.css                # Dark-mode design system
 │   │   └── main.jsx                 # React 19 entry point
 │   ├── public/sendora-overview.html # Interactive architecture documentation
 │   ├── vite.config.js               # Dev server with /api proxy to :7000
@@ -228,10 +231,13 @@ Sendora/
 
 ### Resume Builder (`/api/resumes`)
 
+Every endpoint here except `/status` needs the owner token (`x-owner-key` header), as does `GET /api/knowledge/master-resume`.
+
 | Method | Endpoint | Body / Params | Description |
 |:---:|:---|:---|:---|
 | `POST` | `/api/resumes/generate` | `{ jobDescription }` | Generate & compile a tailored PDF resume; save to MongoDB |
-| `POST` | `/api/resumes/upload` | `{ pdfBase64, pdfFileName }` | Save your own resume PDF (max 5MB) to the library |
+| `POST` | `/api/resumes/upload` | `{ pdfBase64, pdfFileName, title?, targetRole?, company?, keySkills?, selectedProjects?, summary?, jobDescription? }` | Save your own resume PDF (max 3MB) and its details to the library |
+| `PATCH` | `/api/resumes/:id/details` | Any of the detail fields above | Edit the details of a saved resume; the PDF is untouched |
 | `GET` | `/api/resumes` | — | Fetch all saved resumes (excludes heavy base64 for speed) |
 | `GET` | `/api/resumes/:id/pdf` | `:id` | Stream the binary PDF directly from MongoDB |
 | `DELETE` | `/api/resumes/:id` | `:id` | Delete a saved resume |
@@ -352,8 +358,31 @@ Copy `backend/.env.example` to `backend/.env` and fill in the values below.
 | `SMTP_USER` | Yes | Sender Gmail address |
 | `SMTP_PASS` | Yes | 16-character Gmail App Password |
 | `SMTP_FROM` | No | From address (defaults to `SMTP_USER`) |
+| `MAIL_RELAY_URL` | No | Send through the Vercel email function instead of SMTP, e.g. `https://your-app.vercel.app/api/send-mail`. The `SMTP_*` values then go in Vercel, not here |
+| `MAIL_RELAY_SECRET` | With relay | Long random string shared by the backend and the Vercel function |
+| `LATEX_TIMEOUT_MS` | No | Time limit for one PDF compile (default `180000`) |
 
 The frontend has one optional variable in `frontend/.env`: `VITE_API_URL` (backend base URL including `/api`). Leave it unset locally; the Vite dev server proxies `/api` to `localhost:7000`.
+
+---
+
+## Deployment
+
+The website and a small email function run on Vercel; the backend (Express + XeLaTeX) runs as a Docker service on Render. Render's free plan blocks SMTP ports, so the backend hands each finished email to the Vercel function (`frontend/api/send-mail.js`), which sends it.
+
+1. **MongoDB Atlas** — under **Network Access**, allow `0.0.0.0/0` (free hosts have no fixed IP) and use a strong database password.
+2. **Render** — New Web Service → this repo, root directory `backend`, runtime Docker, free plan. Add `NODE_ENV=production`, `MONGO_URI`, `GEMINI_API_KEY`, `USER_NAME`, `OWNER_PASSCODE`, `OWNER_TOKEN_SECRET` and `MAIL_RELAY_SECRET`.
+3. **Vercel** — import this repo with root directory `frontend`. Add `VITE_API_URL` (`https://<your-service>.onrender.com/api`), the same `MAIL_RELAY_SECRET`, and `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`.
+4. **Back in Render** — add `CORS_ORIGIN=https://<your-app>.vercel.app` and `MAIL_RELAY_URL=https://<your-app>.vercel.app/api/send-mail`. Use the production domain; Vercel preview URLs may ask for a login.
+
+A free Render service sleeps after 15 idle minutes, so the first request can take about a minute.
+
+To try the same image on your own computer first (needs Docker Desktop):
+
+```bash
+docker build -t sendora-backend backend
+docker run -p 7000:7000 --env-file backend/.env sendora-backend
+```
 
 ---
 
@@ -361,7 +390,7 @@ The frontend has one optional variable in `frontend/.env`: `VITE_API_URL` (backe
 
 | Layer | Technology |
 |:---|:---|
-| **Frontend** | React 19, Vite 8, Lucide React, Glassmorphism CSS |
+| **Frontend** | React 19, Vite 8, Lucide React, plain CSS |
 | **Backend** | Node.js, Express 5, Nodemailer |
 | **AI** | Google Gemini Flash (`@google/generative-ai`) |
 | **Database** | MongoDB Atlas + Mongoose 9 |

@@ -138,7 +138,7 @@ async function isXelatexInstalled() {
   }
   let value = false;
   try {
-    await execFileAsync("xelatex", ["--version"], { timeout: 5000 });
+    await execFileAsync("xelatex", ["--version"], { timeout: 30000 });
     value = true;
   } catch {
     value = false;
@@ -300,6 +300,10 @@ Now tailor this resume specifically for the job description above with EXACTLY $
 // AI-generated from untrusted job descriptions, so it must never reach the compiler with these.
 const FORBIDDEN_LATEX = /\\(?:input|include|openin|openout|read|readline|write|immediate|catcode|csname|usepackage\s*\{[^}]*shellesc[^}]*\}|verbatiminput|lstinputlisting|InputIfFileExists)\b/;
 
+// Generous by default: free hosts such as Render give a fraction of a CPU, where a compile that
+// takes seconds on a laptop can take minutes.
+const LATEX_TIMEOUT_MS = Number(process.env.LATEX_TIMEOUT_MS) || 180000;
+
 const MAX_CONCURRENT_COMPILES = 2;
 let activeCompiles = 0;
 const compileQueue = [];
@@ -376,7 +380,7 @@ async function runXelatex(latexContent, clsContentOverride) {
     console.log(`[XELATEX] Compiling job ${jobId}`);
     await execFileAsync("xelatex", args, {
       cwd: jobDir,
-      timeout: 60000,
+      timeout: LATEX_TIMEOUT_MS,
       killSignal: "SIGKILL",
       maxBuffer: 10 * 1024 * 1024,
       env: { ...process.env, openin_any: "p", openout_any: "p", shell_escape: "f" },
@@ -394,7 +398,7 @@ async function runXelatex(latexContent, clsContentOverride) {
   } catch (err) {
     // Attempt to extract helpful error from log file
     const logPath = path.join(jobDir, `${jobId}.log`);
-    let logSnippet = err.message;
+    let logSnippet = err.killed ? `timed out after ${Math.round(LATEX_TIMEOUT_MS / 1000)}s` : err.message;
     if (fs.existsSync(logPath)) {
       const logContent = fs.readFileSync(logPath, "utf-8");
       const errLines = logContent
@@ -580,7 +584,9 @@ async function buildTailoredResume({ jobDescription, projectCount = 2 }) {
   };
 }
 
-const MAX_UPLOADED_PDF_BYTES = 5 * 1024 * 1024;
+// Base64 adds a third, and the Vercel email function rejects bodies over 4.5MB, so a larger PDF
+// could be saved but never emailed. Keep in sync with MAX_UPLOAD_BYTES in the frontend.
+const MAX_UPLOADED_PDF_BYTES = 3 * 1024 * 1024;
 
 /**
  * Decodes and validates a user-uploaded resume PDF sent as base64 (optionally a data: URL).
@@ -593,7 +599,7 @@ function decodeUploadedPdf(pdfBase64, pdfFileName) {
 
   if (buffer.length === 0) throw invalid("The uploaded resume is empty.");
   if (buffer.length > MAX_UPLOADED_PDF_BYTES) {
-    throw invalid(`The uploaded resume is ${Math.round(buffer.length / 1024)}KB; the limit is 5MB.`);
+    throw invalid(`The uploaded resume is ${Math.round(buffer.length / 1024)}KB; the limit is 3MB.`);
   }
   if (buffer.subarray(0, 5).toString("latin1") !== "%PDF-") {
     throw invalid("The uploaded file is not a valid PDF.");

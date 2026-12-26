@@ -524,9 +524,4 @@ Rewrite it to fix every problem while keeping it specific to the job and true to
   }
 };
 
-module.exports = {
-  generateEmail,
-  classifyRecipientRole,
-  findDraftIssues,
-  latexToPlainText,
-};
+module.exports = { generateEmail };

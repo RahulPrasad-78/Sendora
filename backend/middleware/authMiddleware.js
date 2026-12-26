@@ -80,7 +80,7 @@ const requireOwner = (req, res, next) => {
     error: "Owner access required",
     isRestricted: true,
     message: getOwnerPasscode()
-      ? "This action is reserved for the verified portfolio owner. Guest/recruiter viewers can preview all features, but cannot mutate data or dispatch emails."
+      ? "Owner access is required. Unlock Owner Mode with your passcode (sessions expire after 12 hours)."
       : "Owner Mode is disabled because OWNER_PASSCODE is not configured on the server.",
   });
 };

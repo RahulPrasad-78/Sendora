@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { API } from "../api";
+import { openResumePdf } from "../resumeUtils";
+import ResumeDetailsModal from "./ResumeDetailsModal";
 import {
   FileText,
   Sparkles,
@@ -19,6 +21,8 @@ import {
   Cpu,
   RotateCcw,
   Save,
+  Upload,
+  Pencil,
 } from "lucide-react";
 
 // Realistic Presets for Quick Testing
@@ -75,6 +79,8 @@ export default function ResumeBuilder({
   const [copiedLatex, setCopiedLatex] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [kbStatus, setKbStatus] = useState(null);
+  // Details form: null = closed, { resume: null } = upload a new PDF, { resume } = edit a saved one
+  const [detailsForm, setDetailsForm] = useState(null);
 
   // Fetch Knowledge Base & XeLaTeX Status
   useEffect(() => {
@@ -94,9 +100,52 @@ export default function ResumeBuilder({
     return () => { isMounted = false; };
   }, []);
 
+  const openDetailsForm = (resume = null) => {
+    if (!isOwner) {
+      if (triggerRestrictedAlert) {
+        triggerRestrictedAlert(
+          resume ? "Edit Resume Details" : "Upload My Own Resume",
+          "Saving resumes to MongoDB is reserved for the owner. Unlock Owner Mode with your passcode first."
+        );
+      }
+      return;
+    }
+    setDetailsForm({ resume });
+  };
+
+  const handleDetailsSaved = (saved, message) => {
+    const wasUpload = !detailsForm.resume;
+    setDetailsForm(null);
+    setStatusMessage({ type: "success", text: `✅ ${message}` });
+    if (onRefreshResumes) onRefreshResumes();
+    if (wasUpload) {
+      handleSelectSavedResume(saved);
+    } else if (currentResume?._id === saved._id) {
+      // The reply leaves out the PDF, so keep the one already loaded
+      setCurrentResume({ ...currentResume, ...saved });
+    }
+  };
+
+  const handleOpenPdf = async (id) => {
+    try {
+      await openResumePdf(id, ownerToken);
+    } catch (err) {
+      setStatusMessage({ type: "error", text: err.message });
+    }
+  };
+
   // Handle Generating Tailored Resume
   const handleGenerate = async (e) => {
     if (e) e.preventDefault();
+    if (!isOwner) {
+      if (triggerRestrictedAlert) {
+        triggerRestrictedAlert(
+          "Generate Tailored Resume",
+          "Tailored resumes are built from the owner's real resume and contact details, so generating them is reserved for the owner."
+        );
+      }
+      return;
+    }
     if (!jobDescription.trim()) {
       setError("Please paste or select a Job Description first.");
       return;
@@ -114,7 +163,7 @@ export default function ResumeBuilder({
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(ownerToken ? { "x-owner-key": ownerToken } : {}),
+          "x-owner-key": ownerToken,
         },
         body: JSON.stringify({ jobDescription, projectCount }),
       });
@@ -212,7 +261,7 @@ export default function ResumeBuilder({
       if (triggerRestrictedAlert) {
         triggerRestrictedAlert(
           "Edit LaTeX & Recompile to MongoDB",
-          "Editing master LaTeX source and recompiling with MongoDB persistence is restricted to the authenticated project owner. Guests can review the LaTeX source code and copy it to their clipboard."
+          "Editing master LaTeX source and recompiling with MongoDB persistence is restricted to the authenticated project owner."
         );
       }
       return;
@@ -278,7 +327,7 @@ export default function ResumeBuilder({
   // Preview Saved Resume from List
   const handleSelectSavedResume = async (item, targetMode = "pdf") => {
     try {
-      const res = await fetch(`${API}/resumes/${item._id}`);
+      const res = await fetch(`${API}/resumes/${item._id}`, { headers: { "x-owner-key": ownerToken } });
       if (!res.ok) throw new Error("Failed to load resume details");
       const fullResume = await res.json();
       setCurrentResume(fullResume);
@@ -299,7 +348,7 @@ export default function ResumeBuilder({
         setPreviewMode(targetMode);
       } else {
         setPdfUrl(null);
-        setPreviewMode("latex");
+        setPreviewMode(fullResume.source === "upload" ? "pdf" : "latex");
       }
 
       setStage(STAGES.DONE);
@@ -351,6 +400,7 @@ export default function ResumeBuilder({
       (r.title && r.title.toLowerCase().includes(q)) ||
       (r.targetRole && r.targetRole.toLowerCase().includes(q)) ||
       (r.company && r.company.toLowerCase().includes(q)) ||
+      (r.selectedProjects && r.selectedProjects.some((p) => p.toLowerCase().includes(q))) ||
       (r.keySkills && r.keySkills.some((s) => s.toLowerCase().includes(q)))
     );
   });
@@ -421,6 +471,16 @@ export default function ResumeBuilder({
               <Sparkles className="card-title-icon" size={22} />
               1. Target Job Description
             </div>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ padding: "6px 12px", fontSize: "0.8rem" }}
+              onClick={() => openDetailsForm()}
+              title="Save a resume PDF you made yourself"
+            >
+              <Upload size={14} /> Upload My Resume
+              {!isOwner && <span className="btn-restricted-tag">🔒 Owner Only</span>}
+            </button>
           </h2>
 
           <p style={{ fontSize: "0.83rem", color: "var(--text-muted)", marginBottom: "12px" }}>
@@ -589,6 +649,7 @@ export default function ResumeBuilder({
                 <>
                   <FileText size={20} />
                   Generate Tailored ATS Resume
+                  {!isOwner && <span className="btn-restricted-tag">🔒 Owner Only</span>}
                 </>
               )}
             </button>
@@ -604,8 +665,8 @@ export default function ResumeBuilder({
             </div>
             {currentResume && (
               <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-                {/* Switcher Tabs */}
-                <div style={{ display: "flex", background: "var(--bg-card-subtle)", borderRadius: "var(--radius-sm)", padding: "2px", border: "1px solid var(--border-color)" }}>
+                {/* Switcher Tabs (an uploaded PDF has no LaTeX to edit) */}
+                {currentResume.source !== "upload" && <div style={{ display: "flex", background: "var(--bg-card-subtle)", borderRadius: "var(--radius-sm)", padding: "2px", border: "1px solid var(--border-color)" }}>
                   <button
                     type="button"
                     style={{
@@ -648,19 +709,21 @@ export default function ResumeBuilder({
                     <Code size={13} />
                     <span>Edit LaTeX Code</span>
                   </button>
-                </div>
+                </div>}
 
                 <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    style={{ padding: "6px 12px", fontSize: "0.8rem", display: "flex", alignItems: "center", gap: "5px" }}
-                    onClick={handleDownloadTex}
-                    title="Download raw LaTeX (.tex) file"
-                  >
-                    <Download size={13} />
-                    <span>Download .tex</span>
-                  </button>
+                  {currentResume.source !== "upload" && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: "6px 12px", fontSize: "0.8rem", display: "flex", alignItems: "center", gap: "5px" }}
+                      onClick={handleDownloadTex}
+                      title="Download raw LaTeX (.tex) file"
+                    >
+                      <Download size={13} />
+                      <span>Download .tex</span>
+                    </button>
+                  )}
                   {pdfUrl && (
                     <button
                       type="button"
@@ -687,7 +750,7 @@ export default function ResumeBuilder({
                       {currentResume.title}
                     </h3>
                     <p style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
-                      {currentResume.summary || `Tailored for ${currentResume.targetRole}`}
+                      {currentResume.summary || [currentResume.targetRole, currentResume.company].filter(Boolean).join(" · ")}
                     </p>
                   </div>
                   <button
@@ -838,7 +901,7 @@ export default function ResumeBuilder({
                 No Resume Generated Yet
               </h3>
               <p style={{ fontSize: "0.85rem", maxWidth: "380px", margin: "0 auto 16px", color: "var(--text-muted)" }}>
-                Paste a target Job Description on the left and click <strong>Generate Tailored ATS Resume</strong> to see your live 1-page XeLaTeX preview here.
+                Paste a target Job Description on the left and click <strong>Generate Tailored ATS Resume</strong>, or click <strong>Upload My Resume</strong> to add a PDF you made yourself.
               </p>
             </div>
           )}
@@ -852,7 +915,7 @@ export default function ResumeBuilder({
             <Layers className="card-title-icon" size={22} />
             MongoDB Saved Resumes Library ({savedResumes.length})
           </div>
-          <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
+          <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
             <div style={{ position: "relative", minWidth: "220px" }}>
               <Search size={14} style={{ position: "absolute", left: "10px", top: "50%", transform: "translateY(-50%)", color: "var(--text-subtle)" }} />
               <input
@@ -864,6 +927,14 @@ export default function ResumeBuilder({
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
             </div>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ padding: "6px 12px", fontSize: "0.8rem", whiteSpace: "nowrap" }}
+              onClick={() => openDetailsForm()}
+            >
+              <Upload size={14} /> Upload My Resume
+            </button>
             <button
               type="button"
               className="btn-secondary"
@@ -879,7 +950,7 @@ export default function ResumeBuilder({
         {filteredSavedResumes.length === 0 ? (
           <p style={{ textAlign: "center", padding: "30px", color: "var(--text-muted)", fontSize: "0.88rem" }}>
             {savedResumes.length === 0
-              ? "No resumes saved in MongoDB yet. Generate your first one above!"
+              ? "No resumes saved in MongoDB yet. Generate or upload your first one above!"
               : "No resumes match your search query."}
           </p>
         ) : (
@@ -903,7 +974,7 @@ export default function ResumeBuilder({
                         {item.title}
                       </div>
                       <div style={{ fontSize: "0.76rem", color: "var(--text-subtle)" }}>
-                        {item.targetRole || "Software Engineer"}
+                        {item.targetRole || (item.source === "upload" ? "No role set" : "Software Engineer")}
                       </div>
                     </td>
                     <td>
@@ -970,16 +1041,24 @@ export default function ResumeBuilder({
                             <Code size={13} />
                           </button>
                         )}
-                        <a
-                          href={`${API}/resumes/${item._id}/pdf`}
-                          target="_blank"
-                          rel="noreferrer"
+                        <button
+                          type="button"
                           className="btn-secondary"
-                          style={{ padding: "4px 8px", fontSize: "0.74rem", textDecoration: "none" }}
-                          title="Download / Open PDF"
+                          style={{ padding: "4px 8px", fontSize: "0.74rem" }}
+                          title="Edit Details (title, role, company, skills, projects)"
+                          onClick={() => openDetailsForm(item)}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ padding: "4px 8px", fontSize: "0.74rem" }}
+                          title="Open PDF in a New Tab"
+                          onClick={() => handleOpenPdf(item._id)}
                         >
                           <Download size={13} />
-                        </a>
+                        </button>
                         <button
                           type="button"
                           className="btn-primary"
@@ -1007,6 +1086,16 @@ export default function ResumeBuilder({
           </div>
         )}
       </section>
+
+      {detailsForm && (
+        <ResumeDetailsModal
+          resume={detailsForm.resume}
+          savedResumes={savedResumes}
+          ownerToken={ownerToken}
+          onClose={() => setDetailsForm(null)}
+          onSaved={handleDetailsSaved}
+        />
+      )}
     </div>
   );
 }

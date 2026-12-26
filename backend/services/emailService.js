@@ -8,7 +8,7 @@ const getSmtpConfig = () => {
 
   if (!smtpHost || !smtpUser || !smtpPass) {
     throw new Error(
-      "SMTP configuration is incomplete. Set SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS in backend/.env.",
+      "Email is not configured. Set MAIL_RELAY_URL and MAIL_RELAY_SECRET, or SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS, in the backend environment.",
     );
   }
 
@@ -45,6 +45,62 @@ const createTransporter = () => {
     socketTimeout: 15000,     // 15s max for any socket operation
   });
   return cachedTransporter;
+};
+
+const sendViaSmtp = (message) =>
+  createTransporter().sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, ...message });
+
+const RELAY_TIMEOUT_MS = 60000;
+// Vercel Functions reject request bodies over 4.5MB
+const MAX_RELAY_BODY_BYTES = 4_400_000;
+
+/**
+ * Hands the finished email to the Vercel function in frontend/api/send-mail.js, which does the SMTP
+ * part. Needed on hosts that block outbound SMTP ports, such as Render's free plan.
+ */
+const sendViaRelay = async (message) => {
+  if (!process.env.MAIL_RELAY_SECRET) {
+    throw new Error("MAIL_RELAY_URL is set but MAIL_RELAY_SECRET is missing. Set the same secret here and in Vercel.");
+  }
+
+  const payload = JSON.stringify({
+    ...message,
+    attachments: message.attachments.map(({ filename, content, contentType }) => ({
+      filename,
+      contentType,
+      contentBase64: content.toString("base64"),
+    })),
+  });
+  if (Buffer.byteLength(payload) > MAX_RELAY_BODY_BYTES) {
+    throw Object.assign(new Error("The attached PDF is too large to email. Use a PDF under 3MB."), { status: 413 });
+  }
+
+  let response;
+  try {
+    response = await fetch(process.env.MAIL_RELAY_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${process.env.MAIL_RELAY_SECRET}`,
+      },
+      body: payload,
+      // A redirect would turn the POST into a GET, so report it instead of following it
+      redirect: "manual",
+      signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
+    });
+  } catch (error) {
+    throw new Error(
+      error.name === "TimeoutError"
+        ? "The email service did not answer in time, so the email may or may not have been sent. Check your Sent folder before trying again."
+        : `Could not reach the email service: ${error.cause?.message || error.message}`,
+    );
+  }
+
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result.messageId) {
+    throw new Error(result.message || `The email service answered with HTTP ${response.status}. Check MAIL_RELAY_URL.`);
+  }
+  return result;
 };
 
 // Strips a trailing sign-off ("Best regards," + name lines), but only when the sign-off is a
@@ -143,8 +199,7 @@ ${paragraphsHtml}
 ${htmlSignature}
 </div>`;
 
-  const mailOptions = {
-    from: process.env.SMTP_FROM || process.env.SMTP_USER,
+  const message = {
     to,
     subject,
     text: `${sanitizedBody}\n\n${textSignature}`,
@@ -152,8 +207,7 @@ ${htmlSignature}
     attachments,
   };
 
-  const transporter = createTransporter();
-  return transporter.sendMail(mailOptions);
+  return process.env.MAIL_RELAY_URL ? sendViaRelay(message) : sendViaSmtp(message);
 };
 
 module.exports = {

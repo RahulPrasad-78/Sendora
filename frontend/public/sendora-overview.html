@@ -317,9 +317,8 @@
     }
 
     .feature-list li {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
+      position: relative;
+      padding-left: 22px;
       font-size: 0.88rem;
       color: var(--text-main);
       line-height: 1.5;
@@ -329,7 +328,8 @@
       color: var(--accent-green);
       font-weight: 800;
       line-height: 1.4;
-      flex-shrink: 0;
+      position: absolute;
+      left: 0;
     }
 
     .badge-tag {
@@ -360,6 +360,12 @@
       line-height: 1.6;
       margin: 14px 0;
       border: 1px solid #27272A;
+    }
+
+    /* JetBrains Mono has no web-font glyphs for box-drawing lines; these fonts keep them joined */
+    .diagram {
+      font-family: Consolas, Menlo, "DejaVu Sans Mono", monospace;
+      line-height: 1.25;
     }
 
     .code-block-light {
@@ -604,7 +610,10 @@
     @media (max-width: 768px) {
       .hero-title { font-size: 2.1rem; }
       .hero-banner { padding: 24px 18px; }
-      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      .grid-2, .grid-3 { grid-template-columns: minmax(0, 1fr); }
+      body { padding: 20px 14px 60px; }
+      .spec-table { display: block; overflow-x: auto; }
+      .feature-list, .step-content { overflow-wrap: anywhere; min-width: 0; }
       .tab-btn { min-width: 120px; font-size: 0.8rem; padding: 9px; }
     }
   </style>
@@ -616,14 +625,14 @@
       <div class="hero-tag">Architecture &amp; Data Flow Master Guide</div>
       <h1 class="hero-title">Sendora — Complete Platform Architecture</h1>
       <p class="hero-desc">
-        Comprehensive visual and interactive documentation for <strong>Sendora</strong> — an intelligent recruitment platform combining <strong>AI Cold Outreach Framing</strong>, an <strong>ATS LaTeX Resume Builder</strong> with XeLaTeX compilation, and an <strong>AI Email Categorizer &amp; Triage Engine</strong>.
+        Comprehensive visual and interactive documentation for <strong>Sendora</strong> — a job-application tool that combines <strong>AI-drafted outreach emails</strong> with an <strong>ATS LaTeX Resume Builder</strong>. An <strong>Email Categorizer</strong> has a working API, and its screen is planned.
       </p>
 
       <div class="status-pills">
-        <div class="pill"><span class="pill-dot"></span> 3 Active Live Modules</div>
+        <div class="pill"><span class="pill-dot"></span> 2 Live Modules, 1 in Progress</div>
         <div class="pill"><span class="pill-dot"></span> Node.js v18+ &amp; Express 5.2</div>
-        <div class="pill"><span class="pill-dot"></span> React 19 + Vite 8 Glassmorphism</div>
-        <div class="pill"><span class="pill-dot"></span> Google Gemini 2.0 Flash AI</div>
+        <div class="pill"><span class="pill-dot"></span> React 19 + Vite 8</div>
+        <div class="pill"><span class="pill-dot"></span> Google Gemini 3.6 Flash, with fallback models</div>
         <div class="pill"><span class="pill-dot"></span> XeLaTeX Native PDF Engine</div>
         <div class="pill"><span class="pill-dot"></span> MongoDB Atlas + Mongoose 9</div>
         <div class="pill"><span class="pill-dot"></span> Nodemailer Gmail SMTP</div>
@@ -675,12 +684,12 @@
             </div>
           </div>
           <p>
-            Transforms raw Job Descriptions and Recruiter info into high-conversion cold emails using candidate profile context from environment variables.
+            Turns a job description and the reader's role into a short, targeted email, using the resume and project notes stored in the knowledge base.
           </p>
           <ul class="feature-list">
-            <li><span class="check-bullet">✓</span> <strong>AI Subject &amp; Pitch</strong>: Gemini crafts targeted value propositions without fluff.</li>
-            <li><span class="check-bullet">✓</span> <strong>Dual Resume Attach</strong>: Auto-generate new tailored PDF or pick from MongoDB.</li>
-            <li><span class="check-bullet">✓</span> <strong>Nodemailer Dispatch</strong>: Sends via SSL (port 465) with custom HTML &amp; plain-text regards footer.</li>
+            <li><span class="check-bullet">✓</span> <strong>AI Subject &amp; Pitch</strong>: Gemini writes for the reader's role, and the draft is checked for clichés, placeholders and length.</li>
+            <li><span class="check-bullet">✓</span> <strong>Resume Attachment</strong>: Build a new tailored PDF, pick a saved one, or upload your own.</li>
+            <li><span class="check-bullet">✓</span> <strong>Nodemailer Dispatch</strong>: Sends HTML and plain text through Gmail, directly or via a Vercel function.</li>
             <li><span class="check-bullet">✓</span> <strong>Sent History Log</strong>: Full audit trail saved in MongoDB <code>EmailLog</code> collection.</li>
           </ul>
         </div>
@@ -694,13 +703,13 @@
             </div>
           </div>
           <p>
-            Autonomous LaTeX resume engine that parses your master knowledge-base and tailors a role-specific, 1-page PDF using XeLaTeX.
+            Tailors a master LaTeX resume to one job and compiles it into a 1-page PDF with XeLaTeX.
           </p>
           <ul class="feature-list">
-            <li><span class="check-bullet">✓</span> <strong>Knowledge Base</strong>: Reads <code>resume.tex</code>, <code>kyvernitis-resume.cls</code>, &amp; project READMEs.</li>
-            <li><span class="check-bullet">✓</span> <strong>XeLaTeX Typesetting</strong>: High-end ATS typography compiled into binary PDF via MiKTeX / TeXLive.</li>
-            <li><span class="check-bullet">✓</span> <strong>MongoDB Storage</strong>: Saves LaTeX code, base64 PDF, role, company, and key skills.</li>
-            <li><span class="check-bullet">✓</span> <strong>1-Click Handoff</strong>: Seamlessly attaches generated PDF into the Outreach tab.</li>
+            <li><span class="check-bullet">✓</span> <strong>Knowledge Base</strong>: Master resume, its class file and project READMEs, stored in MongoDB.</li>
+            <li><span class="check-bullet">✓</span> <strong>XeLaTeX Typesetting</strong>: Compiled to PDF with MiKTeX (Windows) or TeX Live (Docker).</li>
+            <li><span class="check-bullet">✓</span> <strong>MongoDB Storage</strong>: Saves the PDF with its role, company, skills and projects. Uploaded PDFs get the same details.</li>
+            <li><span class="check-bullet">✓</span> <strong>1-Click Handoff</strong>: Attaches a saved resume in the Outreach tab.</li>
           </ul>
         </div>
 
@@ -708,17 +717,17 @@
           <div class="card-header">
             <div class="card-icon">🗂️</div>
             <div>
-              <div class="card-subtitle">Module 03 • Active &amp; Live</div>
+              <div class="card-subtitle">Module 03 • API Built, Screen Planned</div>
               <h2 class="card-title">Email Categorizer &amp; Triage</h2>
             </div>
           </div>
           <p>
-            Inbound email processing engine that classifies recruiter replies, interviews, and rejections into structured priority tiers with 1-click smart replies.
+            An owner-only API that sorts recruiter replies, interviews and rejections by priority and suggests an answer. It has no screen yet, so the tab says "Coming Soon".
           </p>
           <ul class="feature-list">
             <li><span class="check-bullet">✓</span> <strong>7-Tier Taxonomy</strong>: Interviews (P1), Offers/OAs (P1), Leads (P2), Actions (P3), Rejections (P4), Newsletters (P5), Spam (P0).</li>
             <li><span class="check-bullet">✓</span> <strong>Entity &amp; Task Extraction</strong>: Pulls action required, explicit deadline, and sentiment.</li>
-            <li><span class="check-bullet">✓</span> <strong>1-Click Smart Reply</strong>: AI drafts contextual response sent via Nodemailer.</li>
+            <li><span class="check-bullet">✓</span> <strong>Smart Reply</strong>: Gemini drafts an answer, and a second request sends it.</li>
             <li><span class="check-bullet">✓</span> <strong>Status Lifecycle</strong>: Unread, Read, Replied, and Archived state tracking.</li>
           </ul>
         </div>
@@ -729,14 +738,14 @@
         <p>
           How frontend components, backend Express controllers, Gemini AI models, XeLaTeX, MongoDB, and Nodemailer interact in Sendora:
         </p>
-        <pre class="code-block">
+        <pre class="code-block diagram">
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │                                                     SENDORA FRONTEND (React 19 + Vite 8)                                │
 ├───────────────────────────────────────┬───────────────────────────────────────────┬─────────────────────────────────────┤
-│      TAB 1: COLD OUTREACH             │      TAB 2: AI RESUME BUILDER             │      TAB 3: EMAIL CATEGORIZER       │
-│  • Recruiter info &amp; JD inputs         │  • JD input &amp; project selector            │  • Raw inbound email paste          │
-│  • Subject/Body editable preview      │  • LaTeX editor &amp; PDF binary preview      │  • Priority badge &amp; action display  │
-│  • Resume attachment selector         │  • MongoDB resume library explorer        │  • 1-Click Smart Reply dispatch     │
+│      TAB 1: COLD OUTREACH             │      TAB 2: AI RESUME BUILDER             │      EMAIL CATEGORIZER (PLANNED)    │
+│  • Recruiter info &amp; JD inputs         │  • JD input &amp; project selector            │  • API is built and owner-only      │
+│  • Subject/Body editable preview      │  • LaTeX editor &amp; PDF binary preview      │  • Screen not built yet             │
+│  • Resume attachment selector         │  • MongoDB resume library explorer        │  • Tab shows "Coming Soon"          │
 └───────────────────┬───────────────────┴─────────────────────┬─────────────────────┴──────────────────┬──────────────────┘
                     │                                         │                                        │
                     ▼                                         ▼                                        ▼
@@ -746,17 +755,24 @@
 ├───────────────────────────────────────┬───────────────────────────────────────────┬─────────────────────────────────────┤
 │   controllers/emailController.js      │   controllers/resumeController.js         │   controllers/categoryController.js │
 │   • generateAIResponse()              │   • generateResume()                      │   • categorizeEmail()               │
-│   • sendRecruiterEmail()              │   • streamResumePdf()                     │   • sendSmartReply()                │
-│   • getEmailLogs()                    │   • getSavedResumes()                     │   • getCategorizedEmails()          │
+│   • sendRecruiterEmail()              │   • downloadResumePdf()                   │   • sendSmartReply()                │
+│   • getEmailLogs()                    │   • uploadResumePdf()                     │   • getCategorizedEmails()          │
 └───────────────────┬───────────────────┴─────────────────────┬─────────────────────┴──────────────────┬──────────────────┘
                     │                                         │                                        │
         ┌───────────┴───────────┐                 ┌───────────┴───────────┐                ┌───────────┴───────────┐
         ▼                       ▼                 ▼                       ▼                ▼                       ▼
  ┌──────────────┐       ┌──────────────┐   ┌──────────────┐        ┌──────────────┐  ┌──────────────┐        ┌──────────────┐
- │  Gemini 2.0  │       │  Nodemailer  │   │  Gemini 2.0  │        │   XeLaTeX    │  │  Gemini 2.0  │        │  MongoDB     │
+ │  Gemini API  │       │  Nodemailer  │   │  Gemini API  │        │   XeLaTeX    │  │  Gemini API  │        │  MongoDB     │
  │  AI Service  │       │  Gmail SMTP  │   │  AI Service  │        │   Compiler   │  │  Classifier  │        │  Atlas DB    │
  └──────────────┘       └──────────────┘   └──────────────┘        └──────────────┘  └──────────────┘        └──────────────┘
         </pre>
+        <h3 style="font-family: var(--font-serif); font-size: 1.15rem; margin: 20px 0 8px;">Where Each Part Runs</h3>
+        <ul class="feature-list">
+          <li><span class="check-bullet">•</span> <strong>Website</strong>: Vercel serves the built React app.</li>
+          <li><span class="check-bullet">•</span> <strong>Backend</strong>: a Docker container on Render with Node.js and TeX Live. LaTeX is too large for a standard Vercel function.</li>
+          <li><span class="check-bullet">•</span> <strong>Email</strong>: Render's free plan blocks SMTP ports, so the backend passes each finished email to a Vercel function (<code>frontend/api/send-mail.js</code>), protected by a shared secret.</li>
+          <li><span class="check-bullet">•</span> <strong>Access</strong>: visitors can draft emails and read project notes. Resumes, sending and history need the owner's passcode, which is exchanged for a signed 12-hour token.</li>
+        </ul>
       </div>
     </section>
 
@@ -780,14 +796,14 @@
             <div class="step-badge">1</div>
             <div class="step-content">
               <div class="step-title">Job Requirement &amp; Recruiter Input <span class="step-meta">Client State</span></div>
-              <p>User enters Recruiter Name, Recruiter Email, and pastes the Job Description into the Outreach form.</p>
+              <p>User enters the recipient's name, email and role, and pastes the job description into the Outreach form.</p>
             </div>
           </div>
           <div class="step-item">
             <div class="step-badge">2</div>
             <div class="step-content">
               <div class="step-title">Gemini AI Email Framing <span class="step-meta">POST /api/emails/generate</span></div>
-              <p>Backend pulls candidate profile constants (<code>USER_NAME</code>, <code>USER_ROLE</code>, <code>USER_SKILLS</code>, <code>USER_RESUME_SUMMARY</code> from <code>.env</code>) and prompts Gemini 2.0 Flash to craft a concise, compelling subject line and body.</p>
+              <p>The backend loads the master resume and project READMEs from MongoDB and asks Gemini for a subject and body suited to the reader's role. The draft is checked for clichés, placeholders and length, and revised once if it fails. If one model is busy or out of quota, the next one is tried.</p>
             </div>
           </div>
           <div class="step-item">
@@ -797,21 +813,22 @@
               <p>If "Attach Resume" is toggled on:
                 <br/>• <strong>Mode A (Existing)</strong>: Fetches base64 PDF from MongoDB <code>TailoredResume</code> by ID and converts to Buffer.
                 <br/>• <strong>Mode B (New)</strong>: Triggers <code>buildTailoredResume()</code> on the fly with the JD, compiles via XeLaTeX, saves to MongoDB, and attaches the binary buffer.
+                <br/>• <strong>Mode C (Upload)</strong>: Attaches a PDF from the user's computer (up to 3MB).
               </p>
             </div>
           </div>
           <div class="step-item">
             <div class="step-badge">4</div>
             <div class="step-content">
-              <div class="step-title">Nodemailer SMTP Dispatch <span class="step-meta">POST /api/emails/send</span></div>
-              <p>Constructs full plain-text &amp; styled HTML emails with automatically appended LinkedIn, GitHub, LeetCode, and Resume URLs. Dispatches via Gmail SMTP on port 465 SSL.</p>
+              <div class="step-title">Email Dispatch <span class="step-meta">POST /api/emails/send</span></div>
+              <p>Refuses to send if a placeholder is left in the text, then builds HTML and plain-text versions with a short signature (name, LinkedIn, GitHub). Nodemailer sends it through Gmail: directly in local development, or from the Vercel function when <code>MAIL_RELAY_URL</code> is set.</p>
             </div>
           </div>
           <div class="step-item">
             <div class="step-badge">5</div>
             <div class="step-content">
-              <div class="step-title">Audit Logging &amp; Real-time Table Update <span class="step-meta">MongoDB EmailLog</span></div>
-              <p>Saves recipient, subject, body, attached resume reference ID, timestamp, and success/failed status in MongoDB. Real-time updates the Outreach History table.</p>
+              <div class="step-title">History <span class="step-meta">MongoDB EmailLog</span></div>
+              <p>Saves the recipient, subject, body, attached resume, time and success or failure in MongoDB. The history table then reloads.</p>
             </div>
           </div>
         </div>
@@ -827,35 +844,35 @@
           </div>
         </div>
         <p>
-          How Sendora ingests candidate knowledge-base files, tailors LaTeX source code for ATS scoring, and compiles binary PDFs:
+          How Sendora ingests candidate knowledge-base files, tailors the LaTeX source to one job, and compiles the PDF:
         </p>
         <div class="step-track">
           <div class="step-item">
             <div class="step-badge">1</div>
             <div class="step-content">
-              <div class="step-title">Knowledge Base Ingestion <span class="step-meta">backend/knowledge-base/</span></div>
-              <p>The backend reads the master <code>resume.tex</code>, custom <code>kyvernitis-resume.cls</code> class file, and all markdown project READMEs located in <code>backend/knowledge-base/readmes/</code>.</p>
+              <div class="step-title">Knowledge Base Loading <span class="step-meta">MongoDB</span></div>
+              <p>The backend loads the master LaTeX resume, its <code>kyvernitis-resume.cls</code> class and the project READMEs. All of them can be edited in the Knowledge Base tab, and built-in samples are used when the database is empty.</p>
             </div>
           </div>
           <div class="step-item">
             <div class="step-badge">2</div>
             <div class="step-content">
               <div class="step-title">AI Selection &amp; LaTeX Modification <span class="step-meta">POST /api/resumes/generate</span></div>
-              <p>Gemini analyzes the JD to select the most relevant projects and re-weights skill keywords. It generates a complete, compilable LaTeX document adhering strictly to the 1-page geometry.</p>
+              <p>Gemini analyzes the JD to select the most relevant projects and re-weights skill keywords. It is told to keep the layout unchanged and stay on one page.</p>
             </div>
           </div>
           <div class="step-item">
             <div class="step-badge">3</div>
             <div class="step-content">
-              <div class="step-title">XeLaTeX Local Compilation <span class="step-meta">MiKTeX / TeXLive Subprocess</span></div>
-              <p>The backend writes temp files into <code>backend/temp/</code> and invokes <code>xelatex -interaction=nonstopmode</code>. Compiles the ATS serif XCharter PDF in ~1.5 seconds.</p>
+              <div class="step-title">XeLaTeX Compilation <span class="step-meta">MiKTeX / TeX Live Subprocess</span></div>
+              <p>LaTeX commands that could read or write files are rejected first. Each build then runs <code>xelatex</code> in its own temporary folder, with shell access off and a time limit. If the AI's version does not compile, the master resume is used instead.</p>
             </div>
           </div>
           <div class="step-item">
             <div class="step-badge">4</div>
             <div class="step-content">
-              <div class="step-title">Dual-format Persistence <span class="step-meta">MongoDB TailoredResume</span></div>
-              <p>Stores the LaTeX text string + binary PDF encoded as base64 string in MongoDB. Exposes <code>GET /api/resumes/:id/pdf</code> to stream raw binary to the browser iframe.</p>
+              <div class="step-title">Saving <span class="step-meta">MongoDB TailoredResume</span></div>
+              <p>Stores the LaTeX source and the PDF (as base64) in MongoDB. The browser previews the PDF, and <code>GET /api/resumes/:id/pdf</code> returns it as a file to the owner.</p>
             </div>
           </div>
         </div>
@@ -866,40 +883,40 @@
         <div class="card-header">
           <div class="card-icon">🗂️</div>
           <div>
-            <div class="card-subtitle">Module 3 Architecture</div>
+            <div class="card-subtitle">Module 3 Architecture • API Built, Screen Planned</div>
             <h2 class="card-title">AI Email Categorizer &amp; Triage Engine</h2>
           </div>
         </div>
         <p>
-          How inbound messages are classified and turned into actionable items and instant replies:
+          How the API classifies an incoming message and suggests a reply. These endpoints work today and are owner-only; the screen that will use them is still planned:
         </p>
         <div class="step-track">
           <div class="step-item">
             <div class="step-badge">1</div>
             <div class="step-content">
               <div class="step-title">Inbound Email Submission <span class="step-meta">POST /api/categorize</span></div>
-              <p>User pastes any incoming recruiter reply, assessment link, interview invite, or rejection email.</p>
+              <p>The text of a recruiter reply, assessment link, interview invite or rejection is sent to the API.</p>
             </div>
           </div>
           <div class="step-item">
             <div class="step-badge">2</div>
             <div class="step-content">
-              <div class="step-title">Strict Structured Classification <span class="step-meta">Gemini 2.0 Flash (responseMimeType: application/json)</span></div>
-              <p>Classifies into one of 7 categories, assigns Priority P0-P5, extracts summary, action items, deadlines, sentiment score, and drafts a ready-to-send reply.</p>
+              <div class="step-title">Strict Structured Classification <span class="step-meta">Gemini, JSON output</span></div>
+              <p>Classifies into one of 7 categories, assigns Priority P0-P5, extracts a summary, action, deadline and sentiment, and drafts a reply.</p>
             </div>
           </div>
           <div class="step-item">
             <div class="step-badge">3</div>
             <div class="step-content">
-              <div class="step-title">Kanban / List Triage Rendering <span class="step-meta">React Categorizer View</span></div>
-              <p>Displays color-coded badges, urgency countdowns, action reminders, and status pills (Unread, Read, Replied, Archived).</p>
+              <div class="step-title">Saving and Listing <span class="step-meta">GET /api/categorize</span></div>
+              <p>The result is stored in MongoDB and can be listed by category, priority, status or search text. Each message is Unread, Read, Replied or Archived.</p>
             </div>
           </div>
           <div class="step-item">
             <div class="step-badge">4</div>
             <div class="step-content">
-              <div class="step-title">1-Click Smart Reply or Custom Revision <span class="step-meta">POST /api/categorize/reply</span></div>
-              <p>User clicks "Send Smart Reply" to immediately dispatch the AI response to the sender via Nodemailer, automatically marking the email status as Replied.</p>
+              <div class="step-title">Smart Reply <span class="step-meta">POST /api/categorize/reply</span></div>
+              <p>A second request sends the reviewed reply to the sender and marks the message as Replied.</p>
             </div>
           </div>
         </div>
@@ -911,7 +928,7 @@
       <div class="sim-container">
         <h2 style="font-family: var(--font-serif); font-size: 1.45rem; margin-bottom: 6px;">Interactive Flow Simulator</h2>
         <p style="font-size: 0.92rem; color: var(--text-muted); margin-bottom: 20px;">
-          Choose a scenario to trace real payload transitions across client, server, AI, and storage layers:
+          Choose a scenario to follow the data between the website, server, AI and database. Names and values are examples:
         </p>
 
         <div class="sim-nav">
@@ -922,7 +939,7 @@
             Scenario B: AI Resume Builder Studio &amp; Handoff
           </button>
           <button class="sim-btn" id="sim-btn-flowC" onclick="activateSimulator('flowC')">
-            Scenario C: Inbound Interview Email Categorization &amp; Auto-Reply
+            Scenario C: Email Categorizer API (Screen Planned)
           </button>
         </div>
 
@@ -948,11 +965,15 @@
               <h2 class="card-title">frontend/</h2>
             </div>
           </div>
-          <p>Built with <strong>React 19</strong>, <strong>Vite 8</strong>, and <strong>Lucide Icons</strong> with a dark glassmorphism design system:</p>
+          <p>Built with <strong>React 19</strong>, <strong>Vite 8</strong>, and <strong>Lucide Icons</strong> with a cream and black editorial design:</p>
           <ul class="feature-list">
-            <li><span class="check-bullet">•</span> <code>src/App.jsx</code>: Main navigation tab orchestrator, Outreach state, Categorizer triage state, and global profile drawer.</li>
-            <li><span class="check-bullet">•</span> <code>src/components/ResumeBuilder.jsx</code>: Resume studio, JD input panel, live LaTeX editor, PDF iframe preview, and MongoDB resume library.</li>
-            <li><span class="check-bullet">•</span> <code>src/index.css</code>: Comprehensive glassmorphism dark-mode stylesheet with CSS variables, keyframe animations, and custom scrollbars.</li>
+            <li><span class="check-bullet">•</span> <code>src/App.jsx</code>: Tabs, the Outreach page, owner login and signature details.</li>
+            <li><span class="check-bullet">•</span> <code>src/components/ResumeBuilder.jsx</code>: Job description input, LaTeX editor, PDF preview and the resume library.</li>
+            <li><span class="check-bullet">•</span> <code>src/components/ResumeDetailsModal.jsx</code>: Form for uploading a PDF and editing a resume's details.</li>
+            <li><span class="check-bullet">•</span> <code>src/components/KnowledgeBaseManager.jsx</code>: Editor for projects and the master resume, with GitHub import.</li>
+            <li><span class="check-bullet">•</span> <code>src/components/AboutPage.jsx</code>: The short project summary at <code>/about</code>.</li>
+            <li><span class="check-bullet">•</span> <code>api/send-mail.js</code>: Vercel function that sends email for the backend.</li>
+            <li><span class="check-bullet">•</span> <code>src/index.css</code>: All styling, built on CSS variables.</li>
             <li><span class="check-bullet">•</span> <code>vite.config.js</code>: Local development server proxy routing <code>/api/*</code> directly to backend port 7000.</li>
           </ul>
         </div>
@@ -967,10 +988,12 @@
           </div>
           <p>Built on <strong>Express 5</strong>, <strong>Mongoose 9</strong>, <strong>Gemini SDK</strong>, and <strong>Nodemailer</strong>:</p>
           <ul class="feature-list">
-            <li><span class="check-bullet">•</span> <code>server.js</code>: Express entry point with CORS, JSON body parser (15MB limit for PDFs), and route mounting.</li>
-            <li><span class="check-bullet">•</span> <code>services/aiService.js</code>: Google Gemini 2.0 Flash integration with JSON structured output schemas and fallbacks.</li>
+            <li><span class="check-bullet">•</span> <code>server.js</code>: Express entry point with CORS, JSON body parser (2MB, or 8MB for PDF uploads), and route mounting.</li>
+            <li><span class="check-bullet">•</span> <code>services/aiService.js</code>: Gemini calls with fallback models, and email categorization.</li>
+            <li><span class="check-bullet">•</span> <code>services/emailDraftService.js</code>: Writes email drafts for each type of reader and checks their quality.</li>
+            <li><span class="check-bullet">•</span> <code>middleware/*</code>: Owner tokens and rate limits.</li>
             <li><span class="check-bullet">•</span> <code>services/resumeService.js</code>: Knowledge-base loader, LaTeX modifier, and child process XeLaTeX compiler with temp file cleanup.</li>
-            <li><span class="check-bullet">•</span> <code>services/emailService.js</code>: Nodemailer transporter, HTML email formatter, social links signature builder, and PDF attachment handler.</li>
+            <li><span class="check-bullet">•</span> <code>services/emailService.js</code>: Builds the email and signature, then sends it over SMTP or through the Vercel function.</li>
             <li><span class="check-bullet">•</span> <code>controllers/*</code>: Request validation, error isolation, and DB operations for emails, resumes, and categorization.</li>
           </ul>
         </div>
@@ -981,6 +1004,7 @@
     <section id="tab-api" class="tab-pane">
       <div class="card" style="margin-bottom: 24px;">
         <h2 style="font-family: var(--font-serif); font-size: 1.35rem; margin-bottom: 12px;">REST API Endpoint Reference</h2>
+        <p>The main endpoints. Visitors can use <code>/api/emails/generate</code> and <code>/api/health</code>; every other endpoint in this table needs the owner's token.</p>
         
         <table class="spec-table">
           <thead>
@@ -995,14 +1019,14 @@
             <tr>
               <td><span class="method-badge method-post">POST</span></td>
               <td><code>/api/emails/generate</code></td>
-              <td><code>{ jobRequirement, recruiterName }</code></td>
-              <td>Prompts Gemini 2.0 Flash to return targeted subject &amp; body JSON.</td>
+              <td><code>{ jobRequirement, recruiterName, recipientRole, attachResume }</code></td>
+              <td>Drafts a subject and body with Gemini. Open to visitors, rate limited.</td>
             </tr>
             <tr>
               <td><span class="method-badge method-post">POST</span></td>
               <td><code>/api/emails/send</code></td>
               <td><code>{ recruiterEmail, subject, body, attachResume, resumeMode, ... }</code></td>
-              <td>Dispatches email via Nodemailer SMTP with optional PDF resume attachment.</td>
+              <td>Sends an email with an optional PDF resume.</td>
             </tr>
             <tr>
               <td><span class="method-badge method-get">GET</span></td>
@@ -1013,8 +1037,20 @@
             <tr>
               <td><span class="method-badge method-post">POST</span></td>
               <td><code>/api/resumes/generate</code></td>
-              <td><code>{ jobDescription }</code></td>
+              <td><code>{ jobDescription, projectCount }</code></td>
               <td>Tailors LaTeX code and compiles PDF; saves record in MongoDB.</td>
+            </tr>
+            <tr>
+              <td><span class="method-badge method-post">POST</span></td>
+              <td><code>/api/resumes/upload</code></td>
+              <td><code>{ pdfBase64, pdfFileName, title, targetRole, ... }</code></td>
+              <td>Saves your own PDF (up to 3MB) with its details.</td>
+            </tr>
+            <tr>
+              <td><span class="method-badge method-post">PATCH</span></td>
+              <td><code>/api/resumes/:id/details</code></td>
+              <td><code>{ title, company, keySkills, ... }</code></td>
+              <td>Edits a saved resume's details.</td>
             </tr>
             <tr>
               <td><span class="method-badge method-get">GET</span></td>
@@ -1044,19 +1080,19 @@
               <td><span class="method-badge method-get">GET</span></td>
               <td><code>/api/categorize</code></td>
               <td><code>?category=...&amp;priority=...&amp;status=...</code></td>
-              <td>Lists categorized emails with search &amp; filter support.</td>
+              <td>Lists categorized emails, with search and filters.</td>
             </tr>
             <tr>
               <td><span class="method-badge method-post">POST</span></td>
               <td><code>/api/categorize/reply</code></td>
               <td><code>{ emailId, recipientEmail, subject, body }</code></td>
-              <td>Sends AI-suggested smart reply via Nodemailer and marks status as Replied.</td>
+              <td>Sends the reviewed reply and marks the email as Replied.</td>
             </tr>
             <tr>
               <td><span class="method-badge method-get">GET</span></td>
               <td><code>/api/health</code></td>
               <td>—</td>
-              <td>Health check endpoint returning server status and timestamp.</td>
+              <td>Reports server status, time and database connection.</td>
             </tr>
           </tbody>
         </table>
@@ -1069,16 +1105,17 @@
 {
   recruiterName: String,
   recruiterEmail: String,
+  recipientRole: String,
   jobRequirement: String,
   subject: String,
   body: String,
   linkedin: String,
   github: String,
-  leetcode: String,
   resumeLink: String,
   attachedResumeTitle: String,
   attachedResumeId: ObjectId,
   status: "Success" | "Failed",
+  error: String,
   sentAt: Date
 }</pre>
         </div>
@@ -1091,12 +1128,14 @@
   jobDescription: String,
   targetRole: String,
   company: String,
+  source: "generated" | "upload",
   latexContent: String,
   pdfBase64: String,
   pdfFileName: String,
   summary: String,
   keySkills: [String],
   selectedProjects: [String],
+  projectCount: Number,
   createdAt: Date
 }</pre>
         </div>
@@ -1117,7 +1156,8 @@
   deadline: String,
   sentiment: String,
   suggestedReply: String,
-  status: "Unread"|"Replied"
+  status: "Unread" | "Read" |
+    "Replied" | "Archived"
 }</pre>
         </div>
       </div>
@@ -1128,7 +1168,7 @@
       <div class="card">
         <h2 style="font-family: var(--font-serif); font-size: 1.35rem; margin-bottom: 12px;">Environment Configuration &amp; Setup</h2>
         <p>
-          Sendora uses a single authoritative <code>backend/.env</code> configuration file. Use the single-command workflow to initialize all dependencies:
+          Local settings live in <code>backend/.env</code>. One command installs everything:
         </p>
 
         <pre class="code-block">
@@ -1136,7 +1176,7 @@
 git clone https://github.com/RahulPrasad-78/Sendora.git
 cd Sendora
 
-# 2. Copy the authoritative environment template
+# 2. Copy the settings template, then fill it in
 cp backend/.env.example backend/.env
 
 # 3. Install root, backend, and frontend packages simultaneously
@@ -1146,7 +1186,7 @@ npm run install:all
 npm run dev
         </pre>
 
-        <h3 style="font-family: var(--font-serif); font-size: 1.15rem; margin: 24px 0 10px;">Authoritative Environment Variables Reference (backend/.env)</h3>
+        <h3 style="font-family: var(--font-serif); font-size: 1.15rem; margin: 24px 0 10px;">Main Settings (backend/.env)</h3>
         <table class="spec-table">
           <thead>
             <tr>
@@ -1169,42 +1209,42 @@ npm run dev
             <tr>
               <td><code>GEMINI_API_KEY</code></td>
               <td>No*</td>
-              <td>Google AI Studio Key for Gemini 2.0 Flash (smart template fallback available).</td>
+              <td>Google AI Studio key. Without it, basic templates are used.</td>
             </tr>
             <tr>
               <td><code>USER_NAME</code></td>
               <td>Yes</td>
-              <td>Your full name injected into AI prompts &amp; email regards footers.</td>
+              <td>Your full name, used in AI prompts and the email signature.</td>
             </tr>
             <tr>
-              <td><code>USER_ROLE</code></td>
+              <td><code>OWNER_PASSCODE</code></td>
               <td>Yes</td>
-              <td>Your target role (e.g., "Full Stack Developer").</td>
+              <td>Unlocks Owner Mode. Without it, resumes and sending stay locked.</td>
             </tr>
             <tr>
-              <td><code>USER_SKILLS</code></td>
-              <td>Yes</td>
-              <td>Comma-separated skills list used by AI to highlight matches.</td>
+              <td><code>CORS_ORIGIN</code></td>
+              <td>Production</td>
+              <td>Website addresses allowed to call the backend.</td>
             </tr>
             <tr>
-              <td><code>USER_RESUME_SUMMARY</code></td>
-              <td>Yes</td>
-              <td>Short bio injected into AI framing prompts.</td>
-            </tr>
-            <tr>
-              <td><code>USER_LINKEDIN</code>, <code>USER_GITHUB</code>, <code>USER_LEETCODE</code></td>
-              <td>Yes</td>
-              <td>Profile links automatically formatted into regards blocks.</td>
+              <td><code>USER_LINKEDIN</code>, <code>USER_GITHUB</code></td>
+              <td>No</td>
+              <td>Signature links, used when the app does not send its own.</td>
             </tr>
             <tr>
               <td><code>SMTP_HOST</code>, <code>SMTP_PORT</code>, <code>SMTP_USER</code>, <code>SMTP_PASS</code></td>
               <td>Yes</td>
-              <td>Gmail SMTP credentials (requires 16-character App Password).</td>
+              <td>Gmail login for sending (needs a 16-character App Password). In production these go in Vercel instead.</td>
             </tr>
             <tr>
               <td><code>SMTP_FROM</code></td>
-              <td>Yes</td>
-              <td>From address for outgoing emails (typically same as <code>SMTP_USER</code>).</td>
+              <td>No</td>
+              <td>From address (defaults to <code>SMTP_USER</code>).</td>
+            </tr>
+            <tr>
+              <td><code>MAIL_RELAY_URL</code>, <code>MAIL_RELAY_SECRET</code></td>
+              <td>Production</td>
+              <td>Send through the Vercel email function instead of SMTP.</td>
             </tr>
           </tbody>
         </table>
@@ -1230,52 +1270,52 @@ npm run dev
         {
           name: "1. Input Job Description",
           title: "Step 1: Recruiter & Job Description Ingestion",
-          body: "User enters Recruiter Name (e.g. 'Sarah Connor'), Recruiter Email ('sarah@techcorp.io'), and pastes the Full Stack Job Requirements into the Outreach tab.",
-          code: "// Frontend Form Payload\n{\n  recruiterName: 'Sarah Connor',\n  recruiterEmail: 'sarah@techcorp.io',\n  jobRequirement: 'Looking for a Full Stack React/Node engineer with MongoDB expertise...'\n}"
+          body: "User enters Recruiter Name (e.g. 'Sarah Connor'), Recruiter Email ('sarah@example.com'), and pastes the Full Stack Job Requirements into the Outreach tab.",
+          code: "// Frontend Form Payload\n{\n  recruiterName: 'Sarah Connor',\n  recruiterEmail: 'sarah@example.com',\n  jobRequirement: 'Looking for a Full Stack React/Node engineer with MongoDB expertise...'\n}"
         },
         {
           name: "2. Gemini AI Framing",
-          title: "Step 2: AI Email Generation via Gemini 2.0 Flash",
-          body: "Backend service combines candidate profile defaults from backend/.env with the recruiter requirements, issuing a structured JSON generation prompt to Gemini 2.0 Flash.",
-          code: "// POST /api/emails/generate -> Response JSON\n{\n  \"subject\": \"Application for Full Stack Engineer - Rahul Prasad\",\n  \"body\": \"Hi Sarah,\\n\\nI am writing to express my strong interest in the Full Stack Engineer role at TechCorp...\\n\\nWith my deep experience in Node.js, Express, React, and MongoDB, I am confident I can make an immediate impact on your team.\"\n}"
+          title: "Step 2: AI Email Generation with Gemini",
+          body: "The backend combines the master resume and project READMEs with the job description and the reader's role, then asks Gemini for a subject and body as JSON. The draft is checked and revised once if needed.",
+          code: "// POST /api/emails/generate -> Response JSON\n{\n  \"subject\": \"Application for Full Stack Engineer - Rahul Prasad\",\n  \"body\": \"Hi Sarah,\\n\\nI'm applying for the Full Stack Engineer role at TechCorp. I built ShopNow, an online store with React, Node.js, Express and MongoDB...\"\n}"
         },
         {
           name: "3. On-The-Fly PDF Compilation",
           title: "Step 3: ATS Resume Customization & XeLaTeX Build",
-          body: "Because 'Attach Tailored Resume (New)' is selected, the server parses resume.tex, selects top projects matching the JD keywords, writes to temp directory, and compiles via XeLaTeX.",
-          code: "// backend/services/resumeService.js\nconst cmd = 'xelatex -interaction=nonstopmode -output-directory=backend/temp backend/temp/tailored_123.tex';\n// Output: Buffer<PDF binary> (1-page ATS compliant format with XCharter serif typography)"
+          body: "Because 'Build New Resume' is selected, Gemini picks the best-matching projects and tailors the master LaTeX resume. The server checks the result and compiles it with XeLaTeX.",
+          code: "// backend/services/resumeService.js\nexecFile('xelatex', ['-interaction=nonstopmode', '-no-shell-escape', ...], { cwd: jobDir, timeout });\n// Output: Buffer<PDF>"
         },
         {
-          name: "4. Nodemailer SMTP Send",
-          title: "Step 4: Secure SMTP Delivery with PDF Attachment",
-          body: "Nodemailer connects to smtp.gmail.com:465 (SSL), formats HTML email with LinkedIn/GitHub/LeetCode regards table, and attaches the binary PDF.",
-          code: "// Nodemailer mailOptions\n{\n  from: 'rahul.prasad@gmail.com',\n  to: 'sarah@techcorp.io',\n  subject: 'Application for Full Stack Engineer - Rahul Prasad',\n  html: '<p>...</p><div class=\"regards\">...</div>',\n  attachments: [{ filename: 'Rahul_Prasad_Resume_TechCorp.pdf', content: <Buffer> }]\n}"
+          name: "4. Send Email",
+          title: "Step 4: Sending with the PDF Attached",
+          body: "The backend builds the email with a short signature and the PDF. In production it passes this to the Vercel function, which sends it through Gmail with Nodemailer.",
+          code: "// Nodemailer mailOptions\n{\n  from: 'you@example.com',\n  to: 'sarah@example.com',\n  subject: 'Application for Full Stack Engineer - Rahul Prasad',\n  html: '<p>...</p><p>Best regards...</p>',\n  attachments: [{ filename: 'Full Stack Engineer Resume.pdf', content: <Buffer> }]\n}"
         },
         {
           name: "5. MongoDB Persistence",
           title: "Step 5: Audit Log & UI Table Update",
-          body: "Email log and tailored resume documents are created in MongoDB Atlas. Frontend automatically updates the history table with success badges.",
-          code: "// MongoDB EmailLog Record\n{\n  _id: '65f12a8...',\n  recruiterEmail: 'sarah@techcorp.io',\n  status: 'Success',\n  attachedResumeTitle: 'Rahul_Prasad_Resume_TechCorp',\n  sentAt: '2026-09-13T12:00:00.000Z'\n}"
+          body: "The email log and the tailored resume are saved in MongoDB Atlas, and the history table reloads.",
+          code: "// MongoDB EmailLog Record\n{\n  _id: '65f12a8...',\n  recruiterEmail: 'sarah@example.com',\n  status: 'Success',\n  attachedResumeTitle: 'Full Stack Engineer - TechCorp',\n  sentAt: '2026-09-13T12:00:00.000Z'\n}"
         }
       ],
       flowB: [
         {
           name: "1. Studio JD Input",
-          title: "Step 1: Resume Builder Studio Job Ingestion",
+          title: "Step 1: Job Description",
           body: "User navigates to the 'AI Resume Builder' tab and inputs a targeted Job Description.",
           code: "// POST /api/resumes/generate\n{ jobDescription: 'Seeking Senior Backend Engineer specializing in Distributed Systems, Node.js, and MongoDB.' }"
         },
         {
           name: "2. Knowledge Base Tailoring",
           title: "Step 2: AI Project Selection & Skill Weighting",
-          body: "Gemini scans resume.tex, kyvernitis-resume.cls, and project READMEs in backend/knowledge-base/readmes/, optimizing bullet points for maximum ATS score.",
+          body: "Gemini reads the master resume and project READMEs from the knowledge base, picks the best-matching projects and adapts the bullet points to the job.",
           code: "// Output: Clean compilable LaTeX string\n\\documentclass{kyvernitis-resume}\n\\begin{document}\n\\name{Rahul Prasad}\n...\n\\end{document}"
         },
         {
           name: "3. Binary PDF Preview & Save",
           title: "Step 3: XeLaTeX PDF Stream & MongoDB Library",
-          body: "The compiled PDF is saved to MongoDB as a Base64 string and streamed directly to the browser iframe for live side-by-side inspection.",
-          code: "// GET /api/resumes/:id/pdf\n// HTTP 200 OK\n// Content-Type: application/pdf\n// Content-Disposition: inline"
+          body: "The compiled PDF is saved to MongoDB as Base64 and shown next to the job description.",
+          code: "// GET /api/resumes/:id/pdf  (owner token required)\n// HTTP 200 OK\n// Content-Type: application/pdf\n// Content-Disposition: inline"
         },
         {
           name: "4. 1-Click Handoff",
@@ -1288,20 +1328,20 @@ npm run dev
         {
           name: "1. Inbound Email Paste",
           title: "Step 1: Inbound Email Submission",
-          body: "User receives an email from a recruiter or hiring team and pastes the text into the Email Categorizer tab.",
-          code: "// POST /api/categorize\n{\n  senderName: 'Alex Rivers',\n  senderEmail: 'alex@startup.co',\n  subject: 'Invitation to Technical Screen',\n  rawContent: 'Hi Rahul, we loved your profile and would like to invite you for a 45-min technical screen on Zoom this Thursday.'\n}"
+          body: "The text of a recruiter's email is sent to the categorizer API. The screen for this is still planned.",
+          code: "// POST /api/categorize\n{\n  senderName: 'Alex Rivers',\n  senderEmail: 'alex@example.com',\n  subject: 'Invitation to Technical Screen',\n  rawContent: 'Hi Rahul, we loved your profile and would like to invite you for a 45-min technical screen on Zoom this Thursday.'\n}"
         },
         {
           name: "2. Gemini AI Triage",
           title: "Step 2: Structured JSON Categorization & Analysis",
-          body: "Gemini 2.0 Flash classifies the intent into 'Interview Invitation', assigns Priority P1, extracts deadlines and sentiment, and formulates a polite reply.",
+          body: "Gemini labels it 'Interview Invitation', sets priority P1, extracts the deadline and sentiment, and drafts a polite reply.",
           code: "// AI Structured Response\n{\n  \"category\": \"Interview Invitation\",\n  \"priority\": \"P1\",\n  \"confidenceScore\": 96,\n  \"summary\": \"Invited for 45-min technical screen on Zoom this Thursday\",\n  \"actionRequired\": \"Confirm availability for Thursday slot\",\n  \"deadline\": \"Thursday\",\n  \"sentiment\": \"Positive\",\n  \"suggestedReply\": \"Hi Alex,\\n\\nThank you for reaching out! I would love to speak with the team on Zoom this Thursday...\"\n}"
         },
         {
-          name: "3. 1-Click Smart Reply Send",
-          title: "Step 3: Instant Dispatch via Nodemailer",
-          body: "User clicks 'Send Smart Reply'. Nodemailer sends the AI drafted email with 'Re: ' subject prefix and updates the record status to 'Replied' in MongoDB.",
-          code: "// POST /api/categorize/reply\n{\n  emailId: '65f2a1b...',\n  recipientEmail: 'alex@startup.co',\n  subject: 'Re: Invitation to Technical Screen',\n  body: 'Hi Alex,\\n\\nThank you for reaching out!...'\n}"
+          name: "3. Smart Reply",
+          title: "Step 3: Sending the Reply",
+          body: "A second request sends the reviewed reply with a 'Re: ' subject and marks the record as 'Replied' in MongoDB.",
+          code: "// POST /api/categorize/reply\n{\n  emailId: '65f2a1b...',\n  recipientEmail: 'alex@example.com',\n  subject: 'Re: Invitation to Technical Screen',\n  body: 'Hi Alex,\\n\\nThank you for reaching out!...'\n}"
         }
       ]
     };
